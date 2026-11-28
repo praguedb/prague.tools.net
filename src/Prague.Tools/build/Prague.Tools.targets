@@ -74,6 +74,7 @@
       <Output TaskParameter="Resolved" ItemName="_PragueResolved" />
       <Output TaskParameter="Complete" PropertyName="_PragueResolveComplete" />
       <Output TaskParameter="ModFile" PropertyName="_PragueModFile" />
+      <Output TaskParameter="ModInputs" ItemName="_PragueGenerateInput" />
     </PragueResolveSchemas>
 
     <PropertyGroup>
@@ -104,7 +105,8 @@
       <!-- Timestamp inputs: the files praguec generates. A Generate="false" item is a folder, which
            MSBuild would always see as out of date; its path (with the commit) is in the lines above. -->
       <_PragueGenerateInput Include="@(_PragueResolved)" Condition="'%(_PragueResolved.Generate)' != 'false'" />
-      <!-- praguec reads these: editing a require, or a lock update, regenerates. -->
+      <!-- praguec reads these: editing a require, or a lock update, regenerates. A replaced
+           module's schemas came in above from the resolve task. -->
       <_PragueGenerateInput Include="$(_PragueModFile)" Condition="'$(_PragueModFile)' != ''" />
       <_PragueGenerateInput Include="$(_PragueModLock)" Condition="'$(_PragueModLock)' != '' and Exists('$(_PragueModLock)')" />
     </ItemGroup>

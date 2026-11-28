@@ -456,4 +456,23 @@ public sealed class PragueModTests {
 		Assert.Contains("Blue", File.ReadAllText(consumer.Generated("Color.cs")));
 		Assert.Contains(moved, Lock(consumer));
 	}
+
+	[Fact]
+	public void AReplacedModuleBuildsOfflineAndItsEditsRegenerate() {
+		var consumer = new Consumer(_package, """<PragueSchema Include="paint.prague" />""");
+		consumer.Write("prague.mod", "prague 1\nrequire " + Module + " v1\nreplace " + Module + " => ../colors-checkout\n");
+		consumer.Write("paint.prague", Paint);
+		var checkout = Path.Combine(Path.GetDirectoryName(consumer.Directory)!, "colors-checkout");
+		Directory.CreateDirectory(checkout);
+		File.WriteAllText(Path.Combine(checkout, "colors.prague"), Colors);
+
+		consumer.BuildOk("-p:PragueOffline=true");
+		Assert.DoesNotContain("Blue", File.ReadAllText(consumer.Generated("Color.cs")));
+		File.WriteAllText(Path.Combine(checkout, "colors.prague"), MoreColors);
+		File.SetLastWriteTimeUtc(Path.Combine(checkout, "colors.prague"), System.DateTime.UtcNow.AddSeconds(5));
+		consumer.BuildOk("-p:PragueOffline=true");
+
+		Assert.Contains("Blue", File.ReadAllText(consumer.Generated("Color.cs")));
+		Assert.DoesNotContain(Module + " v1", Lock(consumer));
+	}
 }

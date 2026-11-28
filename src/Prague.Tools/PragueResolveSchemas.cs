@@ -40,6 +40,10 @@ public sealed class PragueResolveSchemas : Task {
 	[Output]
 	public string ModFile { get; set; } = "";
 
+	/// <summary>The schemas under prague.mod's `replace` directories: never locked, so tracked by timestamp.</summary>
+	[Output]
+	public ITaskItem[] ModInputs { get; set; } = Array.Empty<ITaskItem>();
+
 	[Output]
 	public ITaskItem[] Resolved { get; private set; } = Array.Empty<ITaskItem>();
 
@@ -56,6 +60,8 @@ public sealed class PragueResolveSchemas : Task {
 	public override bool Execute() {
 		var resolved = new List<ITaskItem>();
 		ModFile = FindModFile();
+		if (ModFile.Length > 0)
+			ModInputs = ReplacedSchemas(ModFile);
 		try {
 			var names = new HashSet<string>(StringComparer.Ordinal);
 			foreach (var item in Schemas) {
@@ -356,6 +362,36 @@ public sealed class PragueResolveSchemas : Task {
 			}
 		}
 		return "";
+	}
+
+	// `replace <module> => <dir>`, alone or inside a `replace ( ... )` block; dir is relative to prague.mod.
+	private static ITaskItem[] ReplacedSchemas(string modFile) {
+		var directory = Path.GetDirectoryName(modFile)!;
+		var files = new List<ITaskItem>();
+		var inBlock = false;
+		foreach (var raw in File.ReadAllLines(modFile)) {
+			var comment = raw.IndexOf("//", StringComparison.Ordinal);
+			var line = (comment >= 0 ? raw.Substring(0, comment) : raw).Trim();
+			if (inBlock && line == ")") {
+				inBlock = false;
+				continue;
+			}
+			if (line.StartsWith("replace", StringComparison.Ordinal) && line.Substring("replace".Length).Trim() == "(") {
+				inBlock = true;
+				continue;
+			}
+			if (!inBlock && !line.StartsWith("replace ", StringComparison.Ordinal))
+				continue;
+			var arrow = line.IndexOf("=>", StringComparison.Ordinal);
+			if (arrow < 0)
+				continue;
+			var target = Path.GetFullPath(Path.Combine(directory, line.Substring(arrow + 2).Trim()));
+			if (!Directory.Exists(target))
+				continue;
+			foreach (var file in Directory.GetFiles(target, "*.prague", SearchOption.AllDirectories))
+				files.Add(new TaskItem(file));
+		}
+		return files.ToArray();
 	}
 
 	private static bool ImportOnly(ITaskItem item) => string.Equals(item.GetMetadata("Generate").Trim(), "false", StringComparison.OrdinalIgnoreCase);

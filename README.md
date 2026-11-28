@@ -161,7 +161,9 @@ local schema's directory. When it finds one:
 - praguec also generates the imported declarations your schemas use. If a
   package already brings those types, put `generate=none` on the require, or
   set `PragueImports` to `none`.
-- Editing `prague.mod` or its lock regenerates.
+- Editing `prague.mod` or its lock regenerates, as does editing a schema in a
+  directory that `replace <module> => <dir>` points at (a replaced module is
+  read from disk, never fetched or locked, so it also builds offline).
 - `PragueOffline`, `PragueUpdateLock` and `PragueCacheRoot` keep their meaning.
   `PragueUpdateLock` runs `praguec mod download -update`, which follows moved
   refs and rewrites the lock. The module cache is `mod/` under `PragueCacheRoot`
