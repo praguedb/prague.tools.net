@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- praguec emits no `#nullable` directive yet, so a non-nullable string member
+         warns under <Nullable>enable</Nullable>. A praguec change, not a Prague.Tools one. -->
+    <NoWarn>$(NoWarn);CS8618</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Prague.Tools" Version="$(PraguecVersion).0" />
+    <!-- Generated code is MessagePack-CSharp code; Prague.Tools does not bring it. -->
+    <PackageReference Include="MessagePack" Version="3.1.12" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Local: every schema under schemas/. -->
+    <PragueSchema Include="schemas/**/*.prague" />
+
+    <!-- Remote: a file from praguec's own examples at a release tag. Its directory becomes
+         an import root, so schemas/order.prague can import it by name. -->
+    <PragueSchema Include="common-feed-enums.prague"
+                  Repository="https://github.com/praguedb/praguec.git"
+                  Ref="v0.1.0-rc.1"
+                  Path="examples/prague" />
+  </ItemGroup>
+
+</Project>

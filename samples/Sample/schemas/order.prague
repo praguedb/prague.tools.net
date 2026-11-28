@@ -1,0 +1,13 @@
+revision 1;
+
+namespace Sample.Orders;
+
+// From the remote item in Sample.csproj: resolved through its import root.
+import "common-feed-enums.prague";
+
+record Order {
+  int64       id       = 1;
+  string      customer = 2;
+  double      price    = 3;
+  QuoteStatus status   = 4;
+}
