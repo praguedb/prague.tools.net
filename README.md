@@ -161,13 +161,18 @@ Prague.Tools' own errors and warnings use the `PRAGUETOOLS` prefix.
 The binary is chosen by the machine running the build, not by the project's
 `RuntimeIdentifier`. On a host the package has no binary for, set `PraguecPath`.
 
-## Prague.Feed.Cache
+## Prague's cache generator
 
-`Prague.Feed.Cache`'s source generator skips files under `obj/`. With the
-default output directory it sees no generated types, reports nothing, and the
-build fails with CS0246. Until that generator is changed, a project that uses it
-sets `PragueOutputDir` to a directory outside `obj/` and `bin/` and not named
-`Generated`. The background is in
+Use Prague 0.11.1 or later with generated `[DataCache]` types.
+
+- Before 0.11.0, Prague's cache generator skipped files under `obj/`. With the
+  default output directory it saw no generated types, and the build failed with
+  CS0246. On those versions, set `PragueOutputDir` to a directory outside `obj/`
+  and `bin/` and not named `Generated`.
+- Before 0.11.1, the cache classes it generates needed `ImplicitUsings` in the
+  consuming project (CS0103 on `DateTimeOffset`, CS1061 on `AsSpan`).
+
+The background is in
 [ADR-0001](docs/adr/0001-praguec-ships-inside-the-nuget-package.md).
 
 ## Developing

@@ -50,6 +50,8 @@ The binary is chosen by the machine running the build, not by the project's
   output. Until then a project that uses it sets `PragueOutputDir` to a
   directory outside `obj/` and `bin/`. Prague.Tools does not rewrite praguec's
   output to dodge the checks. A header, if one is needed, is praguec's to emit.
+  Resolved in Prague 0.11.0 (nanov/prague.net#136): the generator now skips only
+  files that carry its own header line.
 - The package version is the bundled praguec's version plus a release number of
   our own, from 0: praguec 0.1.0-rc.1 ships as 0.1.0-rc.1.0, 0.1.0-rc.1.1 and so
   on. Our own candidates are `<praguec>.<N>-rc.M`, on a stable praguec from N=1:
