@@ -112,7 +112,7 @@ public sealed class LocalSchemaTests {
 		var result = consumer.Build();
 
 		Assert.NotEqual(0, result.ExitCode);
-		Assert.Contains(schema + "(13,19): error PROTOP0300:", result.Text);
+		Assert.Contains(schema + "(13,19): error PRAGUEC0300:", result.Text);
 	}
 
 	[Fact]
