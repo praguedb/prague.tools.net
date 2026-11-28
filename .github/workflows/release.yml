@@ -1,0 +1,162 @@
+# Release Prague.Tools: semver tag, changelog, GitHub release, package on nuget.org.
+#
+# Manual only (Actions > release > Run workflow). The version is computed, not typed:
+# .github/scripts/next-version.sh takes the praguec version pinned in praguec.version
+# and appends our own release number, from 0: praguec 0.1.0-rc.1 gives 0.1.0-rc.1.0,
+# then 0.1.0-rc.1.1. `prerelease` cuts one of our own candidates, <praguec>.<N>-rc.M,
+# allowed on a stable praguec from N=1 (the script says why not otherwise). A version
+# with a `-` anywhere is a GitHub and NuGet pre-release. `dry-run` does everything but
+# push the tag and publish, and keeps the package as a workflow artifact.
+#
+# Order: version -> tests on linux, macOS and Windows -> package packed -> tag pushed ->
+# package pushed to nuget.org -> GitHub release -> provenance attested. The tag is pushed
+# only after the tests pass on all three OSes and the package exists.
+#
+# Moving the praguec pin is a commit like any other (`feat(praguec): bundle praguec
+# 0.2.0`); the next release then starts at <new praguec>.0.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: "Our own release candidate (<praguec>.<N>-rc.M)"
+        type: boolean
+        default: false
+      dry-run:
+        description: "Pack and show the release without tagging or publishing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+      tag: ${{ steps.next.outputs.tag }}
+      previous: ${{ steps.next.outputs.previous }}
+      praguec: ${{ steps.next.outputs.praguec }}
+      prerelease: ${{ steps.next.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # tags and history: the version and the changelog come from them
+
+      - name: Next version
+        id: next
+        env:
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          .github/scripts/next-version.sh "$PRERELEASE" | tee -a "$GITHUB_OUTPUT"
+          echo "### Releasing $(grep '^tag=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2)" >> "$GITHUB_STEP_SUMMARY"
+
+      # Stable releases come from the default branch; pre-releases may come from any.
+      - name: Stable releases only from the default branch
+        if: ${{ steps.next.outputs.prerelease != 'true' && !inputs.dry-run && github.ref_name != github.event.repository.default_branch }}
+        run: |
+          echo "::error::a stable release runs on ${{ github.event.repository.default_branch }}, not ${{ github.ref_name }}"
+          exit 1
+
+  test:
+    needs: version
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            9.0.x
+            10.0.x
+      - name: praguec binaries
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch-praguec.sh
+      - run: dotnet test tests/Prague.Tools.Tests -c Release
+        env:
+          MSBUILDDISABLENODEREUSE: "1"
+
+  release:
+    needs: [version, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write     # push the tag, create the release
+      id-token: write     # sign the provenance
+      attestations: write # store it
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+      PREVIOUS: ${{ needs.version.outputs.previous }}
+      PRAGUEC: ${{ needs.version.outputs.praguec }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: praguec binaries
+        run: scripts/fetch-praguec.sh
+
+      # NuGet writes a stable x.y.z.0 as x.y.z in the file name; the push and release steps glob for it.
+      - name: Pack
+        run: |
+          dotnet pack src/Prague.Tools -c Release -o dist -p:Version="$VERSION" -p:ContinuousIntegrationBuild=true
+
+      - name: Release notes
+        run: |
+          .github/scripts/release-notes.sh "$PREVIOUS" "$TAG" "$PRAGUEC" > dist/CHANGELOG.md
+          cat dist/CHANGELOG.md >> "$GITHUB_STEP_SUMMARY"
+          { echo; echo '```'; ls -1 dist/*.nupkg; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Prague.Tools $VERSION (praguec $PRAGUEC)"
+
+      - name: Push the tag
+        if: ${{ !inputs.dry-run }}
+        run: git push origin "refs/tags/$TAG"
+
+      - uses: actions/attest-build-provenance@v2
+        if: ${{ !inputs.dry-run }}
+        with:
+          subject-path: dist/*.nupkg
+
+      - name: Push to nuget.org
+        if: ${{ !inputs.dry-run }}
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: dotnet nuget push dist/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+
+      - name: GitHub release
+        if: ${{ !inputs.dry-run }}
+        run: |
+          gh release create "$TAG" dist/*.nupkg \
+            --title "Prague.Tools $VERSION" \
+            --notes-file dist/CHANGELOG.md \
+            --verify-tag \
+            ${{ needs.version.outputs.prerelease == 'true' && '--prerelease --latest=false' || '--latest' }}
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.dry-run }}
+        with:
+          name: Prague.Tools-${{ needs.version.outputs.version }}
+          path: |
+            dist/*.nupkg
+            dist/CHANGELOG.md
