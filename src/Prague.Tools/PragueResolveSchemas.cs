@@ -50,9 +50,13 @@ public sealed class PragueResolveSchemas : Task {
 		var resolved = new List<ITaskItem>();
 		try {
 			foreach (var item in Schemas) {
-				var output = item.GetMetadata("Repository").Trim().Length == 0 ? ResolveLocal(item) : ResolveRemote(item);
-				if (output is not null)
-					resolved.Add(output);
+				if (item.GetMetadata("Repository").Trim().Length == 0) {
+					var local = ResolveLocal(item);
+					if (local is not null)
+						resolved.Add(local);
+				} else {
+					ResolveRemote(item, resolved);
+				}
 			}
 			SaveLock();
 		} catch (Exception e) when (e is GitException or IOException or FormatException or UnauthorizedAccessException) {
@@ -63,6 +67,10 @@ public sealed class PragueResolveSchemas : Task {
 	}
 
 	private ITaskItem? ResolveLocal(ITaskItem item) {
+		if (item.GetMetadata("Files").Trim().Length > 0) {
+			Log.LogError(null, "PRAGUETOOLS007", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' has Files but no Repository: Files selects schemas in a remote checkout. For local files, put the glob in Include.");
+			return null;
+		}
 		var file = FullPath(ProjectDirectory, item.ItemSpec);
 		if (!File.Exists(file)) {
 			Log.LogError(null, "PRAGUETOOLS002", null, file, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' does not exist.");
@@ -71,29 +79,51 @@ public sealed class PragueResolveSchemas : Task {
 		return Output(item, file, ImportRoots(item), null);
 	}
 
-	private ITaskItem? ResolveRemote(ITaskItem item) {
+	private void ResolveRemote(ITaskItem item, List<ITaskItem> resolved) {
 		var repository = item.GetMetadata("Repository").Trim();
 		var reference = item.GetMetadata("Ref").Trim();
 		var subPath = item.GetMetadata("Path").Trim().Replace('\\', '/').Trim('/');
 		if (reference.Length == 0) {
 			Log.LogError(null, "PRAGUETOOLS003", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' from " + repository + " needs a Ref: a tag, a branch or a full commit SHA.");
-			return null;
+			return;
 		}
 
 		var root = Checkout(repository, reference, subPath);
 		if (root is null)
-			return null;
+			return;
 		var source = subPath.Length == 0 ? root : FullPath(root, subPath);
-		var file = FullPath(source, item.ItemSpec);
-		if (!File.Exists(file)) {
-			Log.LogError(null, "PRAGUETOOLS004", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' is not in " + repository + " at " + reference + (subPath.Length == 0 ? "" : " under " + subPath) + " (looked for " + file + ").");
-			return null;
+		var where = repository + " at " + reference + (subPath.Length == 0 ? "" : " under " + subPath);
+
+		// Files: globs matched in the checkout. MSBuild would expand a glob in Include against this project's
+		// own directory, where it matches nothing, so the item would silently vanish before reaching us.
+		var patterns = item.GetMetadata("Files").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+		var files = new List<string>();
+		if (patterns.Length > 0) {
+			var trimmed = new List<string>();
+			foreach (var pattern in patterns) {
+				if (pattern.Trim().Length > 0)
+					trimmed.Add(pattern.Trim());
+			}
+			files = Glob.Expand(source, trimmed);
+			files.RemoveAll(f => Path.GetFileName(f) == ".prague-source");
+			if (files.Count == 0) {
+				Log.LogError(null, "PRAGUETOOLS006", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "': Files '" + string.Join(";", trimmed) + "' matches nothing in " + where + ".");
+				return;
+			}
+		} else {
+			var file = FullPath(source, item.ItemSpec);
+			if (!File.Exists(file)) {
+				Log.LogError(null, "PRAGUETOOLS004", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' is not in " + where + " (looked for " + file + ").");
+				return;
+			}
+			files.Add(file);
 		}
 
 		var roots = ImportRoots(item);
 		roots.Add(source);
 		var commit = Path.GetFileName(Path.GetDirectoryName(root)!);
-		return Output(item, file, roots, commit);
+		foreach (var file in files)
+			resolved.Add(Output(item, file, roots, commit));
 	}
 
 	// The checkout directory for repository@reference sparse to subPath, or null when it

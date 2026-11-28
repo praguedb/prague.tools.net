@@ -118,3 +118,19 @@ public sealed class LsRemoteTests {
 	[Fact]
 	public void DoesNotMatchASuffix() => Assert.Null(Git.PickRef(Output, "ain"));
 }
+
+public sealed class GlobTests {
+	[Theory]
+	[InlineData("*.prague", "a.prague", true)]
+	[InlineData("*.prague", "sub/a.prague", false)]
+	[InlineData("**/*.prague", "a.prague", true)]
+	[InlineData("**/*.prague", "sub/deep/a.prague", true)]
+	[InlineData("sub/**", "sub/deep/a.prague", true)]
+	[InlineData("sub/**", "other/a.prague", false)]
+	[InlineData("a?.prague", "ab.prague", true)]
+	[InlineData("a?.prague", "a/.prague", false)]
+	[InlineData("*.prague", "a.prague.bak", false)]
+	[InlineData("a.b.prague", "aXb.prague", false)]
+	[InlineData("*.Prague", "a.prague", false)]
+	public void Matches(string pattern, string path, bool expected) => Assert.Equal(expected, Glob.Compile(pattern).IsMatch(path));
+}

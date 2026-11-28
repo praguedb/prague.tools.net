@@ -37,11 +37,20 @@ any `Prague.*` runtime packages its schemas use.
 
 | Metadata | Meaning |
 |---|---|
-| `Include` | Local item: a path relative to the project; globs work. Remote item: a path under `Path` in the repository. Globs do not work for remote items, because MSBuild expands them against your own disk. |
+| `Include` | Local item: a path relative to the project; globs work. Remote item: a path under `Path` in the repository, or, with `Files`, any name. Globs do not work in a remote `Include`: MSBuild expands them against your own disk, where they match nothing, and the item disappears without an error. |
 | `Repository` | A git URL. Setting it makes the item remote. |
 | `Ref` | A tag, a branch, or a full commit SHA. Required for remote items. |
 | `Path` | A directory inside the repository. Only that directory is checked out, and it becomes an import root. |
+| `Files` | Remote items only. Globs, `;`-separated, matched inside `Path` in the checkout: `*` and `?` stay within one directory, `**` spans directories. Every match is a schema. Matching nothing is an error. |
 | `ImportRoots` | More directories to resolve `import` against, `;`-separated, relative to the project. |
+
+To take every schema a repository publishes, use `Files`:
+
+```xml
+<PragueSchema Include="currency-manager" Files="**/*.prague"
+              Repository="https://github.com/org/svc-currency-manager.git"
+              Ref="currency-manager-schemas/v1.0.0" Path="schemas" />
+```
 
 praguec searches import roots in this order: each item's `ImportRoots`, then
 each remote item's `Path` directory, then the directory of each schema. A local

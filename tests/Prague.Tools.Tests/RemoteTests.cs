@@ -150,4 +150,60 @@ public sealed class RemoteSchemaTests {
 		Assert.NotEqual(0, result.ExitCode);
 		Assert.Contains("has no tag or branch named v9", result.Text);
 	}
+
+	// Shapes is in a subdirectory and imports colors.prague from the directory above.
+	private const string Shapes = "revision 1;\n\nnamespace Remote.Shapes;\n\nimport \"colors.prague\";\n\nrecord Shape {\n  Color color = 1;\n}\n";
+
+	private static string AllOf(SchemaRepo repo, string files) =>
+		$"""<PragueSchema Include="remote-schemas" Repository="{repo.Url}" Ref="v1" Path="schemas" Files="{files}" />""";
+
+	[Fact]
+	public void FilesTakesEverySchemaTheGlobMatches() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("schemas", ("schemas/colors.prague", Colors), ("schemas/shapes/shape.prague", Shapes), ("schemas/notes.txt", "not a schema"));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, AllOf(repo, "**/*.prague"));
+
+		consumer.BuildOk();
+
+		Assert.True(File.Exists(consumer.Generated("Color.cs")));
+		Assert.True(File.Exists(consumer.Generated("Shape.cs")));
+		Assert.Single(File.ReadAllLines(Path.Combine(consumer.Directory, "prague.lock")), l => l.StartsWith(repo.Url + " v1 "));
+	}
+
+	[Fact]
+	public void FilesStaysInOneDirectoryWithoutDoubleStar() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("schemas", ("schemas/colors.prague", Colors), ("schemas/shapes/shape.prague", Shapes));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, AllOf(repo, "*.prague"));
+
+		consumer.BuildOk();
+
+		Assert.True(File.Exists(consumer.Generated("Color.cs")));
+		Assert.False(File.Exists(consumer.Generated("Shape.cs")));
+	}
+
+	[Fact]
+	public void FilesMatchingNothingIsAnError() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("schemas", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, AllOf(repo, "*.proto"));
+
+		var result = consumer.Build();
+
+		Assert.NotEqual(0, result.ExitCode);
+		Assert.Contains("error PRAGUETOOLS006", result.Text);
+	}
+
+	[Fact]
+	public void FilesOnALocalItemIsAnError() {
+		var consumer = new Consumer(_package, """<PragueSchema Include="schemas" Files="*.prague" />""");
+
+		var result = consumer.Build();
+
+		Assert.NotEqual(0, result.ExitCode);
+		Assert.Contains("error PRAGUETOOLS007", result.Text);
+	}
 }
