@@ -103,8 +103,9 @@ internal sealed class Consumer {
 
 	public string Cache { get; }
 
+	// Returns the full, normalized path: on Windows that turns schemas/x into schemas\x.
 	public string Write(string relative, string content) {
-		var path = Path.Combine(Directory, relative);
+		var path = Path.GetFullPath(Path.Combine(Directory, relative));
 		System.IO.Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 		File.WriteAllText(path, content);
 		return path;
