@@ -43,6 +43,7 @@ any `Prague.*` runtime packages its schemas use.
 | `Path` | A directory inside the repository (`.` for the root). Only that directory is checked out, and it becomes an import root. Set it to take a folder under another name (two `schemas` folders from two repositories); `Include` is then only a name. |
 | `Files` | Remote named items: globs, `;`-separated, matched inside `Path` in the checkout. `*` and `?` stay within one directory, `**` spans directories. Default `**/*.prague`. A pattern that matches nothing is an error. |
 | `ExcludeFiles` | Remote named items: globs removed from what `Files` matched. |
+| `Generate` | `false` makes the item an import root only: a remote item is still fetched and locked, and its folder (a local item's folder, or a local file's) serves `import`s for the other schemas, but nothing in it is generated and `Files` need not match. |
 | `ImportRoots` | More directories to resolve `import` against, `;`-separated, relative to the project. |
 
 A remote item whose `Include` is a folder takes every schema in it. `Files`
@@ -79,6 +80,16 @@ schema can therefore import a remote one by name:
 
 `///` doc comments in a schema become XML doc comments on the generated types
 and members, so with `GenerateDocumentationFile` they reach IntelliSense.
+
+When the types of the imported schemas already come from elsewhere, for
+example from the publisher's contracts package, take the folder for its imports
+only:
+
+```xml
+<PragueSchema Include="schemas" Repository="https://github.com/org/svc-currency-manager.git"
+              Ref="currency-manager-schemas/v1.0.0" Generate="false" />
+<PragueSchema Include="Caches/funds.prague" />   <!-- imports exchange-rate.prague -->
+```
 
 praguec generates code only for the files you list. An import makes a schema's
 types visible to the importer but does not generate them, so list every schema

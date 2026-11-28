@@ -166,4 +166,17 @@ public sealed class LocalSchemaTests {
 		Assert.NotEqual(0, result.ExitCode);
 		Assert.Contains("error PRAGUETOOLS002", result.Text);
 	}
+
+	[Fact]
+	public void ALocalImportOnlyFolderIsARootOnly() {
+		var consumer = new Consumer(_package, """<PragueSchema Include="shared" Generate="false" /><PragueSchema Include="schemas/paint.prague" />""");
+		consumer.Write("shared/colors.prague", "revision 1;\n\nnamespace Remote.Colors;\n\nenum Color {\n  RED = 0;\n}\n");
+		consumer.Write("schemas/paint.prague", "revision 1;\n\nnamespace Local;\n\nimport \"colors.prague\";\n\nrecord Paint {\n  Color color = 1;\n}\n");
+		consumer.Write("Color.cs", "namespace Remote.Colors;\npublic enum Color { RED = 0 }\n");
+
+		consumer.BuildOk();
+
+		Assert.True(File.Exists(consumer.Generated("Paint.cs")));
+		Assert.False(File.Exists(consumer.Generated("Color.cs")));
+	}
 }

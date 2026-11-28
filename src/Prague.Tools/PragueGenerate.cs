@@ -46,7 +46,7 @@ public sealed class PragueGenerate : Task {
 		var previous = File.Exists(StampFile) ? File.ReadAllLines(StampFile) : Array.Empty<string>();
 		var generated = new List<string>();
 
-		if (Schemas.Length > 0) {
+		if (Generating().Count > 0) {
 			var scratch = Path.Combine(Path.GetFullPath(WorkDir), Guid.NewGuid().ToString("N"));
 			try {
 				if (!Run(scratch))
@@ -98,7 +98,7 @@ public sealed class PragueGenerate : Task {
 		args.Add("msvs");
 		args.Add("--manifest");
 		args.Add(Path.Combine(Path.Combine(scratch, "out"), ManifestName));
-		foreach (var schema in Schemas)
+		foreach (var schema in Generating())
 			args.Add(schema.ItemSpec);
 
 		Directory.CreateDirectory(scratch);
@@ -149,12 +149,22 @@ public sealed class PragueGenerate : Task {
 					roots.Add(root);
 			}
 		}
-		foreach (var schema in Schemas) {
+		foreach (var schema in Generating()) {
 			var directory = Path.GetDirectoryName(schema.ItemSpec)!;
 			if (seen.Add(directory))
 				roots.Add(directory);
 		}
 		return roots;
+	}
+
+	/// <summary>The schemas praguec generates: all but Generate="false" items, which only add import roots.</summary>
+	private List<ITaskItem> Generating() {
+		var list = new List<ITaskItem>();
+		foreach (var schema in Schemas) {
+			if (!string.Equals(schema.GetMetadata("Generate"), "false", StringComparison.OrdinalIgnoreCase))
+				list.Add(schema);
+		}
+		return list;
 	}
 
 	private static void TryDelete(string directory) {

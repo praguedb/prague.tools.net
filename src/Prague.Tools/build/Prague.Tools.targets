@@ -79,6 +79,9 @@
       <_PragueInputsLine Include="praguec $(PraguecPath)" />
       <_PragueInputsLine Include="output $(PragueOutputDir)" />
       <_PragueInputsLine Include="@(_PragueResolved->'schema %(Identity) roots %(ImportRoots)')" />
+      <!-- Timestamp inputs: the files praguec generates. A Generate="false" item is a folder, which
+           MSBuild would always see as out of date; its path (with the commit) is in the lines above. -->
+      <_PragueGenerateInput Include="@(_PragueResolved)" Condition="'%(_PragueResolved.Generate)' != 'false'" />
     </ItemGroup>
     <MakeDir Directories="$(IntermediateOutputPath)" />
     <WriteLinesToFile File="$(_PragueInputsFile)" Lines="@(_PragueInputsLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
@@ -92,7 +95,7 @@
 
   <Target Name="_PragueGenerate"
           Condition="'$(_PragueResolveComplete)' == 'true'"
-          Inputs="@(_PragueResolved);$(PraguecPath);$(_PragueInputsFile)"
+          Inputs="@(_PragueGenerateInput);$(PraguecPath);$(_PragueInputsFile)"
           Outputs="$(_PragueStampFile)">
     <PragueGenerate Praguec="$(PraguecPath)"
                     Schemas="@(_PragueResolved)"

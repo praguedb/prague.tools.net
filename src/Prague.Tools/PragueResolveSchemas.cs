@@ -71,6 +71,8 @@ public sealed class PragueResolveSchemas : Task {
 			// One generator per file: two items selecting the same schema would generate its types twice.
 			var owners = new Dictionary<string, string>(RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 			foreach (var output in resolved) {
+				if (output.GetMetadata("Generate") == "false")
+					continue;
 				var owner = output.GetMetadata("OriginalItemSpec");
 				if (owners.TryGetValue(output.ItemSpec, out var first) && first != owner)
 					Log.LogError(null, "PRAGUETOOLS011", null, null, 0, 0, 0, 0, "Schema " + output.ItemSpec + " is selected by both PragueSchema '" + first + "' and '" + owner + "'. Select it from one item only.");
@@ -91,6 +93,17 @@ public sealed class PragueResolveSchemas : Task {
 			return null;
 		}
 		var file = FullPath(ProjectDirectory, item.ItemSpec);
+		// Generate="false": an import root only. A folder is the root; a file contributes its folder.
+		if (ImportOnly(item)) {
+			var root = Directory.Exists(file) ? file : File.Exists(file) ? Path.GetDirectoryName(file)! : null;
+			if (root is null) {
+				Log.LogError(null, "PRAGUETOOLS002", null, file, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' does not exist.");
+				return null;
+			}
+			var roots = ImportRoots(item);
+			roots.Add(root);
+			return Output(item, root, roots, null);
+		}
 		if (!File.Exists(file)) {
 			Log.LogError(null, "PRAGUETOOLS002", null, file, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' does not exist.");
 			return null;
@@ -128,6 +141,16 @@ public sealed class PragueResolveSchemas : Task {
 		// Files (default **/*.prague) minus ExcludeFiles, matched inside Path in the checkout. The globs live in
 		// metadata because MSBuild would expand one in Include against this project's own directory, where it
 		// matches nothing, and the item would vanish before reaching us.
+		var roots = ImportRoots(item);
+		roots.Add(source);
+		var commit = Path.GetFileName(Path.GetDirectoryName(root)!);
+
+		// Generate="false": the checkout is an import root for the project's other schemas; nothing is selected.
+		if (ImportOnly(item)) {
+			resolved.Add(Output(item, source, roots, commit));
+			return;
+		}
+
 		var files = new List<string>();
 		if (isSet) {
 			var defaulted = patterns.Count == 0;
@@ -172,9 +195,6 @@ public sealed class PragueResolveSchemas : Task {
 			files.Add(file);
 		}
 
-		var roots = ImportRoots(item);
-		roots.Add(source);
-		var commit = Path.GetFileName(Path.GetDirectoryName(root)!);
 		foreach (var file in files)
 			resolved.Add(Output(item, file, roots, commit));
 	}
@@ -312,10 +332,14 @@ public sealed class PragueResolveSchemas : Task {
 		return roots;
 	}
 
+	private static bool ImportOnly(ITaskItem item) => string.Equals(item.GetMetadata("Generate").Trim(), "false", StringComparison.OrdinalIgnoreCase);
+
 	private static ITaskItem Output(ITaskItem source, string file, List<string> importRoots, string? commit) {
 		var output = new TaskItem(file);
 		output.SetMetadata("ImportRoots", string.Join(";", importRoots));
 		output.SetMetadata("OriginalItemSpec", source.ItemSpec);
+		if (ImportOnly(source))
+			output.SetMetadata("Generate", "false");
 		if (commit is not null) {
 			output.SetMetadata("Repository", source.GetMetadata("Repository").Trim());
 			output.SetMetadata("Ref", source.GetMetadata("Ref").Trim());

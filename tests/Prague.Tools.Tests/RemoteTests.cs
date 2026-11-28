@@ -303,4 +303,36 @@ public sealed class RemoteSchemaTests {
 		Assert.NotEqual(0, result.ExitCode);
 		Assert.Contains("error PRAGUETOOLS008", result.Text);
 	}
+
+	[Fact]
+	public void AnImportOnlyItemServesImportsAndGeneratesNothing() {
+		var repo = new SchemaRepo(_package.Root);
+		var commit = repo.Commit("schemas", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, $"""<PragueSchema Include="schemas" Repository="{repo.Url}" Ref="v1" Generate="false" />""" + "\n" + """<PragueSchema Include="paint.prague" />""");
+		consumer.Write("paint.prague", Paint);
+		// The Color type comes from elsewhere, the way a contracts package brings it.
+		consumer.Write("Color.cs", "namespace Remote.Colors;\npublic enum Color { RED = 0 }\n");
+
+		consumer.BuildOk();
+		var written = File.GetLastWriteTimeUtc(consumer.Generated("Paint.cs"));
+		var second = consumer.BuildOk("-v:d");
+
+		Assert.Contains("Skipping target \"_PragueGenerate\" because all output files are up-to-date", second.Text);
+		Assert.False(File.Exists(consumer.Generated("Color.cs")));
+		Assert.Equal(written, File.GetLastWriteTimeUtc(consumer.Generated("Paint.cs")));
+		Assert.Contains(repo.Url + " v1 " + commit, File.ReadAllText(Path.Combine(consumer.Directory, "prague.lock")));
+	}
+
+	[Fact]
+	public void AnImportOnlyItemAloneGeneratesNothing() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("schemas", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, $"""<PragueSchema Include="schemas" Repository="{repo.Url}" Ref="v1" Generate="false" Files="*.proto" />""");
+
+		consumer.BuildOk();
+
+		Assert.False(File.Exists(consumer.Generated("Color.cs")));
+	}
 }
