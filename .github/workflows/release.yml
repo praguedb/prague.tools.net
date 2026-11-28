@@ -9,8 +9,9 @@
 # push the tag and publish, and keeps the package as a workflow artifact.
 #
 # Order: version -> tests on linux, macOS and Windows -> package packed -> tag pushed ->
-# package pushed to nuget.org -> GitHub release -> provenance attested. The tag is pushed
-# only after the tests pass on all three OSes and the package exists.
+# provenance attested -> package pushed to nuget.org (Trusted Publishing) -> GitHub
+# release. The tag is pushed only after the tests pass on all three OSes and the
+# package exists.
 #
 # Moving the praguec pin is a commit like any other (`feat(praguec): bundle praguec
 # 0.2.0`); the next release then starts at <new praguec>.0.
@@ -90,9 +91,11 @@ jobs:
   release:
     needs: [version, test]
     runs-on: ubuntu-latest
+    # nuget.org's Trusted Publishing policy names this environment; only this job can publish.
+    environment: nuget
     permissions:
       contents: write     # push the tag, create the release
-      id-token: write     # sign the provenance
+      id-token: write     # sign the provenance, and log in to nuget.org
       attestations: write # store it
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -138,10 +141,18 @@ jobs:
         with:
           subject-path: dist/*.nupkg
 
+      # Trusted Publishing: GitHub's OIDC token buys a one-hour nuget.org key; no stored key.
+      - name: Log in to nuget.org
+        if: ${{ !inputs.dry-run }}
+        id: nuget
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
       - name: Push to nuget.org
         if: ${{ !inputs.dry-run }}
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
         run: dotnet nuget push dist/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
 
       - name: GitHub release

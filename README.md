@@ -202,8 +202,10 @@ Actions > release > Run workflow. The workflow reads the praguec version from
 version to type. Tick `prerelease` for one of our own candidates (the
 workflow refuses one the rules above forbid), and `dry-run` to pack and see the notes without tagging or
 publishing. The workflow runs the tests on Linux, macOS and Windows, packs,
-pushes the tag, attests the package, pushes it to nuget.org (secret
-`NUGET_API_KEY`) and creates the GitHub release. A version containing `-` is
+pushes the tag, attests the package, pushes it to nuget.org through
+Trusted Publishing (no stored key: a policy on nuget.org trusts `release.yml`
+in the `nuget` environment, and the secret `NUGET_USER` names the account)
+and creates the GitHub release. A version containing `-` is
 published as a pre-release on both. Stable releases run only from the default
 branch.
 
