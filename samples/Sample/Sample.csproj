@@ -3,9 +3,6 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
-    <!-- praguec emits no `#nullable` directive yet, so a non-nullable string member
-         warns under <Nullable>enable</Nullable>. A praguec change, not a Prague.Tools one. -->
-    <NoWarn>$(NoWarn);CS8618</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
