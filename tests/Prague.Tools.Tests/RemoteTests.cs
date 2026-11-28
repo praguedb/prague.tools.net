@@ -221,6 +221,20 @@ public sealed class RemoteSchemaTests {
 	}
 
 	[Fact]
+	public void IncludeIsTheFolderWhenThereIsNoPath() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("schemas", ("schemas/colors.prague", Colors), ("schemas/shapes/shape.prague", Shapes), ("tests/fixture.prague", "revision 1;\nnot even valid"));
+		repo.Tag("v1");
+		// Only schemas/ is taken: the invalid fixture elsewhere in the repository is never read.
+		var consumer = new Consumer(_package, $"""<PragueSchema Include="schemas" Repository="{repo.Url}" Ref="v1" />""");
+
+		consumer.BuildOk();
+
+		Assert.True(File.Exists(consumer.Generated("Color.cs")));
+		Assert.True(File.Exists(consumer.Generated("Shape.cs")));
+	}
+
+	[Fact]
 	public void ExcludeFilesDropsMatchesButImportsStillResolve() {
 		var repo = new SchemaRepo(_package.Root);
 		repo.Commit("schemas", ("schemas/colors.prague", Colors), ("schemas/shapes/shape.prague", Shapes));
@@ -242,12 +256,12 @@ public sealed class RemoteSchemaTests {
 		var repo = new SchemaRepo(_package.Root);
 		repo.Commit("schemas", ("schemas/colors.prague", Colors), ("README.md", "readme"));
 		repo.Tag("v1");
-		var consumer = new Consumer(_package, $"""<PragueSchema Include="everything" Repository="{repo.Url}" Ref="v1" ImportRoots="" />""");
+		var consumer = new Consumer(_package, $"""<PragueSchema Include="." Repository="{repo.Url}" Ref="v1" />""");
 
 		var result = consumer.Build();
 
 		Assert.Equal(0, result.ExitCode);
-		Assert.Contains("everything takes 1 schemas from all of " + repo.Url + ": schemas/colors.prague", result.Text);
+		Assert.Contains(". takes 1 schemas from all of " + repo.Url + ": schemas/colors.prague", result.Text);
 	}
 
 	[Fact]

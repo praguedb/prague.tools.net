@@ -101,7 +101,18 @@ public sealed class PragueResolveSchemas : Task {
 	private void ResolveRemote(ITaskItem item, List<ITaskItem> resolved) {
 		var repository = item.GetMetadata("Repository").Trim();
 		var reference = item.GetMetadata("Ref").Trim();
-		var subPath = item.GetMetadata("Path").Trim().Replace('\\', '/').Trim('/');
+		// One file: Include ends in .prague and there is no Files. Otherwise the item is a folder of schemas:
+		// Include names it and Path defaults to it. An explicit Path wins (Include is then only a name), and
+		// "." is the whole repository, which is never taken by default.
+		var patterns = Glob.Split(item.GetMetadata("Files"));
+		var excludes = Glob.Split(item.GetMetadata("ExcludeFiles"));
+		var isSet = patterns.Count > 0 || excludes.Count > 0 || !item.ItemSpec.EndsWith(".prague", StringComparison.OrdinalIgnoreCase);
+		var path = item.GetMetadata("Path").Trim();
+		if (path.Length == 0 && isSet)
+			path = item.ItemSpec;
+		var subPath = path.Replace('\\', '/').Trim('/');
+		if (subPath == ".")
+			subPath = "";
 		if (reference.Length == 0) {
 			Log.LogError(null, "PRAGUETOOLS003", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' from " + repository + " needs a Ref: a tag, a branch or a full commit SHA.");
 			return;
@@ -117,10 +128,8 @@ public sealed class PragueResolveSchemas : Task {
 		// Files (default **/*.prague) minus ExcludeFiles, matched inside Path in the checkout. The globs live in
 		// metadata because MSBuild would expand one in Include against this project's own directory, where it
 		// matches nothing, and the item would vanish before reaching us.
-		var patterns = Glob.Split(item.GetMetadata("Files"));
-		var excludes = Glob.Split(item.GetMetadata("ExcludeFiles"));
 		var files = new List<string>();
-		if (patterns.Count > 0 || excludes.Count > 0 || !item.ItemSpec.EndsWith(".prague", StringComparison.OrdinalIgnoreCase)) {
+		if (isSet) {
 			var defaulted = patterns.Count == 0;
 			if (defaulted)
 				patterns.Add("**/*.prague");
@@ -151,7 +160,7 @@ public sealed class PragueResolveSchemas : Task {
 			}
 			foreach (var relative in selected)
 				files.Add(FullPath(source, relative));
-			// The whole repository, unscoped: say what that took.
+			// The whole repository: say what that took.
 			if (defaulted && subPath.Length == 0)
 				Log.LogMessage(MessageImportance.High, "Prague.Tools: " + item.ItemSpec + " takes " + selected.Count + " schemas from all of " + repository + ": " + string.Join(", ", selected));
 		} else {

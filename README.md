@@ -37,33 +37,36 @@ any `Prague.*` runtime packages its schemas use.
 
 | Metadata | Meaning |
 |---|---|
-| `Include` | Local item: a path relative to the project; globs work. Remote item: a name for a set of schemas (unique in the project), or one file under `Path` when it ends in `.prague` and has no `Files`. Never a wildcard: MSBuild would expand it against your own disk, where it matches nothing, and the item would disappear without an error. |
+| `Include` | Local item: a path relative to the project; globs work. Remote item: one file under `Path` when it ends in `.prague` and has no `Files`; otherwise a folder in the repository (`.` for all of it), which `Path` defaults to. Unique in the project. Never a wildcard: MSBuild would expand it against your own disk, where it matches nothing, and the item would disappear without an error. |
 | `Repository` | A git URL. Setting it makes the item remote. |
 | `Ref` | A tag, a branch, or a full commit SHA. Required for remote items. |
-| `Path` | A directory inside the repository. Only that directory is checked out, and it becomes an import root. Without it, the whole repository is checked out. |
+| `Path` | A directory inside the repository (`.` for the root). Only that directory is checked out, and it becomes an import root. Set it to take a folder under another name (two `schemas` folders from two repositories); `Include` is then only a name. |
 | `Files` | Remote named items: globs, `;`-separated, matched inside `Path` in the checkout. `*` and `?` stay within one directory, `**` spans directories. Default `**/*.prague`. A pattern that matches nothing is an error. |
 | `ExcludeFiles` | Remote named items: globs removed from what `Files` matched. |
 | `ImportRoots` | More directories to resolve `import` against, `;`-separated, relative to the project. |
 
-A remote item with a name instead of a file takes every schema under `Path`.
-`Files` and `ExcludeFiles` narrow that:
+A remote item whose `Include` is a folder takes every schema in it. `Files`
+and `ExcludeFiles` narrow that:
 
 ```xml
 <!-- Every .prague under schemas/, at the tag -->
-<PragueSchema Include="currency-manager"
+<PragueSchema Include="schemas"
               Repository="https://github.com/org/svc-currency-manager.git"
-              Ref="currency-manager-schemas/v1.0.0" Path="schemas" />
+              Ref="currency-manager-schemas/v1.0.0" />
 
 <!-- Some of them -->
-<PragueSchema Include="currency-manager" Repository="..." Ref="..." Path="schemas"
+<PragueSchema Include="schemas" Repository="..." Ref="..."
               Files="exchange-rate.prague;fx/**/*.prague" ExcludeFiles="fx/internal/*.prague" />
+
+<!-- Two schemas/ folders from two repositories: name them, and give the folder as Path -->
+<PragueSchema Include="wallet" Repository="..." Ref="..." Path="schemas" />
 ```
 
 Every selected file is generated. A schema that a selected file imports, but
 that is not selected itself, is resolved for the import and not generated. A
 schema selected by two items is an error (`PRAGUETOOLS011`), as is a name used
-twice (`PRAGUETOOLS009`). Without `Path` and `Files` the item takes the whole
-repository, and the build lists what it took.
+twice (`PRAGUETOOLS009`). The whole repository is taken only when asked for,
+with `Include="."` or `Path="."`, and the build lists what it took.
 
 praguec searches import roots in this order: each item's `ImportRoots`, then
 each remote item's `Path` directory, then the directory of each schema. A local
