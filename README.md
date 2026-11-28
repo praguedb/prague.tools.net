@@ -9,7 +9,7 @@ It works the way Grpc.Tools does for `.proto` files.
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="Prague.Tools" Version="0.1.0-rc.1.0" />
+  <PackageReference Include="Prague.Tools" Version="0.1.0-rc.4.0" />
   <PackageReference Include="MessagePack" Version="3.1.12" />
 </ItemGroup>
 
@@ -51,6 +51,9 @@ schema can therefore import a remote one by name:
 <PragueSchema Include="enums.prague" Repository="https://github.com/org/schemas.git" Ref="v1.4.0" Path="prague" />
 <PragueSchema Include="schemas/order.prague" />   <!-- import "enums.prague"; -->
 ```
+
+`///` doc comments in a schema become XML doc comments on the generated types
+and members, so with `GenerateDocumentationFile` they reach IntelliSense.
 
 praguec generates code only for the files you list. An import makes a schema's
 types visible to the importer but does not generate them, so list every schema

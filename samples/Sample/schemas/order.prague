@@ -5,7 +5,9 @@ namespace Sample.Orders;
 // From the remote item in Sample.csproj: resolved through its import root.
 import "common-feed-enums.prague";
 
+/// An order for one customer, at one price.
 record Order {
+  /// Unique per order.
   int64       id       = 1;
   string      customer = 2;
   double      price    = 3;
