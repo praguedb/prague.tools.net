@@ -1,0 +1,153 @@
+namespace Prague.Tools.Tests;
+
+using System.IO;
+using Xunit;
+
+[Collection("package")]
+public sealed class RemoteSchemaTests {
+	private const string Colors = "revision 1;\n\nnamespace Remote.Colors;\n\nenum Color {\n  RED = 0;\n}\n";
+	private const string MoreColors = "revision 1;\n\nnamespace Remote.Colors;\n\nenum Color {\n  RED = 0;\n  BLUE = 1;\n}\n";
+
+	// A local schema that imports the remote one by name, through the remote's import root.
+	private const string Paint = "revision 1;\n\nnamespace Local;\n\nimport \"colors.prague\";\n\nrecord Paint {\n  Color color = 1;\n}\n";
+
+	private readonly PackageFixture _package;
+
+	public RemoteSchemaTests(PackageFixture package) => _package = package;
+
+	private static string Remote(SchemaRepo repo, string reference) =>
+		$"""<PragueSchema Include="colors.prague" Repository="{repo.Url}" Ref="{reference}" Path="schemas" />""";
+
+	private static string Both(SchemaRepo repo, string reference) => Remote(repo, reference) + "\n" + """<PragueSchema Include="paint.prague" />""";
+
+	[Fact]
+	public void FetchesATagLocksItsCommitAndServesImports() {
+		var repo = new SchemaRepo(_package.Root);
+		var commit = repo.Commit("colors", ("schemas/colors.prague", Colors), ("README.md", "outside the sparse path"));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, Both(repo, "v1"));
+		consumer.Write("paint.prague", Paint);
+
+		consumer.BuildOk();
+
+		Assert.True(File.Exists(consumer.Generated("Color.cs")));
+		Assert.True(File.Exists(consumer.Generated("Paint.cs")));
+		// The peeled commit, not the annotated tag object.
+		Assert.Contains(repo.Url + " v1 " + commit, File.ReadAllText(Path.Combine(consumer.Directory, "prague.lock")));
+	}
+
+	[Fact]
+	public void WarmCacheAndLockNeedNoGitAtAll() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("colors", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, Remote(repo, "v1"));
+		consumer.BuildOk();
+		File.Delete(consumer.Generated("Color.cs"));
+
+		// A git that cannot run proves nothing was resolved or fetched.
+		consumer.BuildOk("-p:PragueGit=" + Path.Combine(consumer.Directory, "no-such-git"), "-p:PragueOffline=true");
+
+		Assert.True(File.Exists(consumer.Generated("Color.cs")));
+	}
+
+	[Fact]
+	public void OfflineWithAColdCacheIsAnError() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("colors", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, Remote(repo, "v1"));
+
+		var result = consumer.Build("-p:PragueOffline=true");
+
+		Assert.NotEqual(0, result.ExitCode);
+		Assert.Contains("error PRAGUETOOLS005", result.Text);
+	}
+
+	[Fact]
+	public void DesignTimeBuildNeverFetches() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("colors", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, Both(repo, "v1"));
+		consumer.Write("paint.prague", Paint);
+		consumer.BuildOk("-t:Restore");
+
+		consumer.BuildOk("-t:CoreCompile", "-p:TargetFramework=net10.0", "-p:DesignTimeBuild=true", "-p:SkipCompilerExecution=true", "-p:ProvideCommandLineArgs=true");
+
+		Assert.False(Directory.Exists(consumer.Cache) && Directory.GetFiles(consumer.Cache, "colors.prague", SearchOption.AllDirectories).Length > 0);
+		Assert.False(File.Exists(consumer.Generated("Paint.cs")));
+	}
+
+	[Fact]
+	public void AMovedTagKeepsBuildingTheLockedCommitAndSaysSo() {
+		var repo = new SchemaRepo(_package.Root);
+		var first = repo.Commit("colors", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, Remote(repo, "v1"));
+		consumer.BuildOk();
+
+		var second = repo.Commit("more colors", ("schemas/colors.prague", MoreColors));
+		repo.Tag("v1", force: true);
+		Files.DeleteDirectory(consumer.Cache);
+		var moved = consumer.BuildOk();
+
+		Assert.Contains("warning PRAGUETOOLS010", moved.Text);
+		Assert.DoesNotContain("Blue", File.ReadAllText(consumer.Generated("Color.cs")));
+		Assert.Contains(" v1 " + first, File.ReadAllText(Path.Combine(consumer.Directory, "prague.lock")));
+
+		consumer.BuildOk("-p:PragueUpdateLock=true");
+
+		Assert.Contains("Blue", File.ReadAllText(consumer.Generated("Color.cs")));
+		Assert.Contains(" v1 " + second, File.ReadAllText(Path.Combine(consumer.Directory, "prague.lock")));
+	}
+
+	[Fact]
+	public void ACommitShaNeedsNoLockEntry() {
+		var repo = new SchemaRepo(_package.Root);
+		var commit = repo.Commit("colors", ("schemas/colors.prague", Colors));
+		repo.Commit("later", ("schemas/colors.prague", MoreColors));
+		var consumer = new Consumer(_package, Remote(repo, commit));
+
+		consumer.BuildOk();
+
+		Assert.DoesNotContain("Blue", File.ReadAllText(consumer.Generated("Color.cs")));
+		Assert.False(File.Exists(Path.Combine(consumer.Directory, "prague.lock")));
+	}
+
+	[Fact]
+	public void ABranchResolvesAndLocks() {
+		var repo = new SchemaRepo(_package.Root);
+		var commit = repo.Commit("colors", ("schemas/colors.prague", Colors));
+		var consumer = new Consumer(_package, Remote(repo, "main"));
+
+		consumer.BuildOk();
+
+		Assert.Contains(" main " + commit, File.ReadAllText(Path.Combine(consumer.Directory, "prague.lock")));
+	}
+
+	[Fact]
+	public void AMissingRemoteFileIsAnError() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("colors", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, $"""<PragueSchema Include="nope.prague" Repository="{repo.Url}" Ref="v1" Path="schemas" />""");
+
+		var result = consumer.Build();
+
+		Assert.NotEqual(0, result.ExitCode);
+		Assert.Contains("error PRAGUETOOLS004", result.Text);
+	}
+
+	[Fact]
+	public void AnUnknownRefIsAnError() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("colors", ("schemas/colors.prague", Colors));
+		var consumer = new Consumer(_package, Remote(repo, "v9"));
+
+		var result = consumer.Build();
+
+		Assert.NotEqual(0, result.ExitCode);
+		Assert.Contains("has no tag or branch named v9", result.Text);
+	}
+}
