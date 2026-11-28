@@ -1,0 +1,213 @@
+# Prague.Tools
+
+Compiles `.prague` schemas to C# before `csc` runs. The schemas can be files in
+your project or files in a git repository at a tag, branch or commit. The
+package carries [praguec](https://github.com/praguedb/praguec) for Linux, macOS
+and Windows on x64 and arm64, so there is nothing else to install.
+
+It works the way Grpc.Tools does for `.proto` files.
+
+```xml
+<ItemGroup>
+  <PackageReference Include="Prague.Tools" Version="0.1.0-rc.1.0" />
+  <PackageReference Include="MessagePack" Version="3.1.12" />
+</ItemGroup>
+
+<ItemGroup>
+  <!-- Local files -->
+  <PragueSchema Include="schemas/**/*.prague" />
+
+  <!-- A file from another repository, at a tag -->
+  <PragueSchema Include="currency.prague"
+                Repository="https://github.com/org/schemas.git"
+                Ref="v1.4.0"
+                Path="prague" />
+</ItemGroup>
+```
+
+`dotnet build` then generates the C# types and compiles them with the rest of
+the project.
+
+Prague.Tools is a development dependency: it adds nothing to your output and
+does not flow to projects that reference yours. The generated code is
+MessagePack-CSharp code, so the project references `MessagePack` itself, plus
+any `Prague.*` runtime packages its schemas use.
+
+## Schemas
+
+| Metadata | Meaning |
+|---|---|
+| `Include` | Local item: a path relative to the project; globs work. Remote item: a path under `Path` in the repository. Globs do not work for remote items, because MSBuild expands them against your own disk. |
+| `Repository` | A git URL. Setting it makes the item remote. |
+| `Ref` | A tag, a branch, or a full commit SHA. Required for remote items. |
+| `Path` | A directory inside the repository. Only that directory is checked out, and it becomes an import root. |
+| `ImportRoots` | More directories to resolve `import` against, `;`-separated, relative to the project. |
+
+praguec searches import roots in this order: each item's `ImportRoots`, then
+each remote item's `Path` directory, then the directory of each schema. A local
+schema can therefore import a remote one by name:
+
+```xml
+<PragueSchema Include="enums.prague" Repository="https://github.com/org/schemas.git" Ref="v1.4.0" Path="prague" />
+<PragueSchema Include="schemas/order.prague" />   <!-- import "enums.prague"; -->
+```
+
+praguec generates code only for the files you list. An import makes a schema's
+types visible to the importer but does not generate them, so list every schema
+whose types you need.
+
+## Remote schemas
+
+The first build that needs `Repository` at `Ref` fetches it with your
+machine's `git`, so your credential helper, SSH keys and `url.insteadOf`
+rules apply, and private repositories work the same as on the command line.
+The fetch is shallow and sparse to `Path`. `GIT_TERMINAL_PROMPT=0` is set so a
+missing credential fails the build instead of waiting for input.
+
+The checkout goes into a per-machine cache keyed by repository, commit and
+path: `$PRAGUE_CACHE` if set, otherwise `~/.cache/prague` (`$XDG_CACHE_HOME`
+is honoured) or `%LOCALAPPDATA%\prague\cache` on Windows. Later builds, and
+other projects on the same machine, reuse it.
+
+### prague.lock
+
+The commit a tag or branch resolved to is written to `prague.lock` next to the
+project:
+
+```
+# prague.lock: the commit each remote PragueSchema Ref resolved to. Commit this file.
+https://github.com/org/schemas.git v1.4.0 4f221ecce8c8f5a3cc3008a9564d8cced20e76e2
+```
+
+Commit the file. A ref that is in the lock builds the locked commit, so a moved
+tag is never followed silently. When a build has to fetch anyway (a new machine,
+a cleared cache) it checks the ref, and if the ref has moved it reports
+`warning PRAGUETOOLS010` and still builds the locked commit. To follow the move:
+
+```sh
+dotnet build -p:PragueUpdateLock=true
+```
+
+A full commit SHA as `Ref` needs no lock entry.
+
+With the cache warm and every ref in the lock, a build makes no network calls
+and does not run git. `-p:PragueOffline=true` makes that a rule: a schema that
+is not cached is then an error.
+
+## Builds
+
+**Output.** Generated files go to `$(IntermediateOutputPath)prague/`
+(`obj/Debug/net10.0/prague/`) and are added to `Compile`. Set
+`PragueOutputDir` to put them somewhere else. A directory inside the project
+works; the files are not compiled twice.
+
+**Incremental.** Generation runs only when a listed schema, the set of schemas,
+their import roots, the output directory or the praguec binary changes. A new
+Prague.Tools version counts, because the binary's path includes it. Files whose
+content is unchanged keep their timestamps, so `csc` does not rebuild for
+nothing. Files that praguec no longer writes are deleted. An imported schema
+that is not itself a `PragueSchema` item is not tracked, so list it, or rebuild
+after changing it.
+
+**Design-time builds.** Visual Studio and Rider run the generator when they load
+the project, so IntelliSense knows the types on a fresh clone. Design-time
+builds never fetch. If a remote schema is not cached yet, generation waits for
+the first real build.
+
+**Diagnostics.** praguec reports in MSBuild's format, so schema errors show in
+the error list with a file and position:
+
+```
+schemas/order.prague(12,26): error PROTOP0300: field tag must be greater than 0; ...
+```
+
+Prague.Tools' own errors and warnings use the `PRAGUETOOLS` prefix.
+
+| Property | Default | |
+|---|---|---|
+| `PragueOutputDir` | `$(IntermediateOutputPath)prague/` | where generated `.cs` files go |
+| `PragueLockFile` | `prague.lock` beside the project | the ref-to-commit record |
+| `PragueUpdateLock` | `false` | re-resolve every `Ref` and rewrite the lock |
+| `PragueOffline` | `false` | never touch the network |
+| `PragueCacheRoot` | see above | the schema cache |
+| `PraguecPath` | the bundled binary | use another praguec |
+| `PragueGit` | `git` on `PATH` | use another git |
+
+The binary is chosen by the machine running the build, not by the project's
+`RuntimeIdentifier`. On a host the package has no binary for, set `PraguecPath`.
+
+## Prague.Feed.Cache
+
+`Prague.Feed.Cache`'s source generator skips files under `obj/`. With the
+default output directory it sees no generated types, reports nothing, and the
+build fails with CS0246. Until that generator is changed, a project that uses it
+sets `PragueOutputDir` to a directory outside `obj/` and `bin/` and not named
+`Generated`. The background is in
+[ADR-0001](docs/adr/0001-praguec-ships-inside-the-nuget-package.md).
+
+## Developing
+
+```sh
+scripts/fetch-praguec.sh        # praguec release binaries -> artifacts/praguec/<version>/<rid>/
+dotnet pack src/Prague.Tools -c Release -o artifacts/packages
+MSBUILDDISABLENODEREUSE=1 dotnet test tests/Prague.Tools.Tests
+```
+
+`fetch-praguec.sh` downloads the archives for the version in `praguec.version`
+and checks each against the release's `.sha256` file and with
+`gh attestation verify`. Packing fails if any of the six binaries is missing.
+
+The tests pack the package under a throwaway version and build small consumer
+projects against it, using local `file://` git repositories for the remote
+cases. They need no network after restore.
+
+`samples/Sample` builds end to end against the packed package. It uses a local
+schema and one from praguec's own repository at `v0.1.0-rc.1`:
+
+```sh
+rm -rf samples/.packages && dotnet run --project samples/Sample
+```
+
+Keep MSBuild node reuse off (`MSBUILDDISABLENODEREUSE=1`) while changing the
+task. A reused node keeps the old task assembly loaded.
+
+## Versions
+
+A Prague.Tools version is the version of the praguec it bundles plus one number
+of ours: `<praguec>.<N>`. N starts at 0 for each praguec version and goes up
+with each Prague.Tools release on top of it.
+
+| praguec | Prague.Tools |
+|---|---|
+| 0.1.0-rc.1 | 0.1.0-rc.1.0, 0.1.0-rc.1.1, ... |
+| 0.1.0 | 0.1.0.0, 0.1.0.1-rc.1, 0.1.0.1-rc.2, 0.1.0.1, ... |
+
+The version says which praguec you get. Our own release candidates are
+`<praguec>.<N>-rc.M` and lead to `<praguec>.<N>`. They need a stable praguec
+and an N of 1 or more:
+
+- On a praguec pre-release, every Prague.Tools release is already a
+  pre-release, and semver sorts any suffix on a pre-release label above the
+  label itself (`0.1.0-rc.1.1-rc.1` would outrank `0.1.0-rc.1.1`). Release the
+  next N instead.
+- NuGet writes a stable `x.y.z.0` as `x.y.z`, so `0.1.0.0` appears as `0.1.0`
+  (both resolve to the same package). An rc of N=0 would become `0.1.0-rc.1`
+  and sort below the `0.1.0-rc.K.N` packages. Those packages, built on
+  praguec's own candidates, are the candidates for `0.1.0.0`.
+
+## Releasing
+
+Actions > release > Run workflow. The workflow reads the praguec version from
+`praguec.version` and takes the next N from the existing tags, so there is no
+version to type. Tick `prerelease` for one of our own candidates (the
+workflow refuses one the rules above forbid), and `dry-run` to pack and see the notes without tagging or
+publishing. The workflow runs the tests on Linux, macOS and Windows, packs,
+pushes the tag, attests the package, pushes it to nuget.org (secret
+`NUGET_API_KEY`) and creates the GitHub release. A version containing `-` is
+published as a pre-release on both. Stable releases run only from the default
+branch.
+
+To bundle a newer praguec, change `praguec.version` in a commit of its own
+(`feat(praguec): bundle praguec 0.2.0`). The next release is then
+`0.2.0.0`. The release notes group commits by their
+[Conventional Commits](docs/agents/commits.md) type.
