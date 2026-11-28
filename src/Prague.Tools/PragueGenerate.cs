@@ -1,0 +1,159 @@
+namespace Prague.Tools;
+
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Build.Framework;
+using Microsoft.Build.Utilities;
+
+// Runs `praguec generate` over the resolved schemas into a scratch directory, then
+// copies into OutputDir only the files whose bytes changed and deletes the ones praguec
+// no longer writes. Writes the list of generated files to StampFile, which the targets
+// read back as Compile items.
+public sealed class PragueGenerate : Task {
+	[Required]
+	public string Praguec { get; set; } = "";
+
+	[Required]
+	public ITaskItem[] Schemas { get; set; } = Array.Empty<ITaskItem>();
+
+	[Required]
+	public string OutputDir { get; set; } = "";
+
+	[Required]
+	public string WorkDir { get; set; } = "";
+
+	[Required]
+	public string StampFile { get; set; } = "";
+
+	public string Language { get; set; } = "cs";
+
+	[Output]
+	public ITaskItem[] Generated { get; private set; } = Array.Empty<ITaskItem>();
+
+	private const string ManifestName = "prague-manifest.json";
+
+	private static readonly StringComparer PathComparer = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+	public override bool Execute() {
+		var outputDir = Path.GetFullPath(OutputDir);
+		var previous = File.Exists(StampFile) ? File.ReadAllLines(StampFile) : Array.Empty<string>();
+		var generated = new List<string>();
+
+		if (Schemas.Length > 0) {
+			var scratch = Path.Combine(Path.GetFullPath(WorkDir), Guid.NewGuid().ToString("N"));
+			try {
+				if (!Run(scratch))
+					return false;
+				// Manifest paths are relative to the manifest's directory: keep it inside out/.
+				var output = Path.Combine(scratch, "out");
+				foreach (var relative in Manifest.ReadFiles(Path.Combine(output, ManifestName))) {
+					var destination = Path.GetFullPath(Path.Combine(outputDir, relative));
+					Files.CopyIfDifferent(Path.Combine(output, relative), destination);
+					generated.Add(destination);
+				}
+			} catch (Exception e) when (e is IOException or FormatException or UnauthorizedAccessException) {
+				Log.LogError(null, "PRAGUETOOLS021", null, null, 0, 0, 0, 0, e.Message);
+				return false;
+			} finally {
+				TryDelete(scratch);
+			}
+		}
+
+		var keep = new HashSet<string>(generated, PathComparer);
+		foreach (var stale in previous) {
+			if (stale.Length > 0 && !keep.Contains(stale) && File.Exists(stale))
+				File.Delete(stale);
+		}
+
+		Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(StampFile))!);
+		File.WriteAllLines(StampFile, generated);
+
+		var items = new ITaskItem[generated.Count];
+		for (var i = 0; i < items.Length; i++)
+			items[i] = new TaskItem(generated[i]);
+		Generated = items;
+		return true;
+	}
+
+	private bool Run(string scratch) {
+		var args = new List<string> { "generate", "--lang", Language };
+		foreach (var root in ImportRoots()) {
+			args.Add("-I");
+			args.Add(root);
+		}
+		args.Add("-o");
+		args.Add(Path.Combine(scratch, "out"));
+		args.Add("--error-format");
+		args.Add("msvs");
+		args.Add("--manifest");
+		args.Add(Path.Combine(Path.Combine(scratch, "out"), ManifestName));
+		foreach (var schema in Schemas)
+			args.Add(schema.ItemSpec);
+
+		Directory.CreateDirectory(scratch);
+		Log.LogCommandLine(MessageImportance.Low, Praguec + " " + CommandLine.Join(args));
+		var result = Start(args);
+		if (result is null)
+			return false;
+
+		// --error-format msvs prints `file(line,col): error CODE: text`, MSBuild's
+		// canonical form: LogMessageFromText turns those into errors and warnings with a
+		// location, and logs any other line as a message.
+		foreach (var line in result.Value.Output)
+			Log.LogMessageFromText(line, MessageImportance.Normal);
+
+		if (result.Value.ExitCode == 0)
+			return true;
+		if (!Log.HasLoggedErrors)
+			Log.LogError(null, "PRAGUETOOLS020", null, null, 0, 0, 0, 0, "praguec exited with code " + result.Value.ExitCode + ".");
+		return false;
+	}
+
+	private ProcessResult? Start(List<string> args) {
+		if (!File.Exists(Praguec)) {
+			Log.LogError(null, "PRAGUETOOLS022", null, null, 0, 0, 0, 0, "praguec is not at " + Praguec + ". Prague.Tools ships linux, osx and win binaries for x64 and arm64; on another host set PraguecPath.");
+			return null;
+		}
+		try {
+			return ProcessRunner.Run(Praguec, args);
+		} catch (Win32Exception) when (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
+			// NuGet extraction drops the exec bit: restore it once and retry.
+			var chmod = ProcessRunner.Run("chmod", new[] { "+x", Praguec });
+			if (chmod.ExitCode != 0) {
+				Log.LogError(null, "PRAGUETOOLS023", null, null, 0, 0, 0, 0, "praguec at " + Praguec + " is not executable and chmod +x failed: " + chmod.Text);
+				return null;
+			}
+			return ProcessRunner.Run(Praguec, args);
+		}
+	}
+
+	// Each schema's ImportRoots in order, then the schema's own directory (praguec's
+	// default, which explicit -I flags would otherwise switch off), without repeats.
+	private List<string> ImportRoots() {
+		var roots = new List<string>();
+		var seen = new HashSet<string>(PathComparer);
+		foreach (var schema in Schemas) {
+			foreach (var root in schema.GetMetadata("ImportRoots").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)) {
+				if (seen.Add(root))
+					roots.Add(root);
+			}
+		}
+		foreach (var schema in Schemas) {
+			var directory = Path.GetDirectoryName(schema.ItemSpec)!;
+			if (seen.Add(directory))
+				roots.Add(directory);
+		}
+		return roots;
+	}
+
+	private static void TryDelete(string directory) {
+		try {
+			Files.DeleteDirectory(directory);
+		} catch (IOException) {
+		} catch (UnauthorizedAccessException) {
+		}
+	}
+}

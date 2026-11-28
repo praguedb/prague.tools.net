@@ -1,0 +1,244 @@
+namespace Prague.Tools;
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Microsoft.Build.Framework;
+using Microsoft.Build.Utilities;
+
+// Turns @(PragueSchema) into full paths praguec can read. Local items resolve against
+// the project directory. Remote items (Repository + Ref [+ Path]) resolve to a checkout
+// in the per-machine cache, fetched on first use and reused from then on, so a build
+// with a warm cache and a complete prague.lock touches no network at all.
+public sealed class PragueResolveSchemas : Task {
+	private static readonly TimeSpan LockTimeout = TimeSpan.FromMinutes(10);
+
+	[Required]
+	public ITaskItem[] Schemas { get; set; } = Array.Empty<ITaskItem>();
+
+	[Required]
+	public string ProjectDirectory { get; set; } = "";
+
+	public string LockFile { get; set; } = "";
+
+	public string CacheRoot { get; set; } = "";
+
+	public string GitPath { get; set; } = "";
+
+	// False in design-time builds and under PragueOffline.
+	public bool AllowNetwork { get; set; } = true;
+
+	// A design-time build skips what it cannot resolve, quietly; a real build fails.
+	public bool DesignTime { get; set; }
+
+	public bool UpdateLock { get; set; }
+
+	[Output]
+	public ITaskItem[] Resolved { get; private set; } = Array.Empty<ITaskItem>();
+
+	// False when a design-time build skipped a remote schema it could not fetch: the
+	// targets then leave the previous output alone instead of generating half of it.
+	[Output]
+	public bool Complete { get; private set; } = true;
+
+	private readonly Dictionary<string, string?> _checkouts = new(StringComparer.Ordinal);
+	private readonly Dictionary<string, string> _lockUpdates = new(StringComparer.Ordinal);
+	private RefLock? _refLock;
+	private Git? _git;
+
+	public override bool Execute() {
+		var resolved = new List<ITaskItem>();
+		try {
+			foreach (var item in Schemas) {
+				var output = item.GetMetadata("Repository").Trim().Length == 0 ? ResolveLocal(item) : ResolveRemote(item);
+				if (output is not null)
+					resolved.Add(output);
+			}
+			SaveLock();
+		} catch (Exception e) when (e is GitException or IOException or FormatException or UnauthorizedAccessException) {
+			Log.LogError(null, "PRAGUETOOLS001", null, LockFile, 0, 0, 0, 0, e.Message);
+		}
+		Resolved = resolved.ToArray();
+		return !Log.HasLoggedErrors;
+	}
+
+	private ITaskItem? ResolveLocal(ITaskItem item) {
+		var file = FullPath(ProjectDirectory, item.ItemSpec);
+		if (!File.Exists(file)) {
+			Log.LogError(null, "PRAGUETOOLS002", null, file, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' does not exist.");
+			return null;
+		}
+		return Output(item, file, ImportRoots(item), null);
+	}
+
+	private ITaskItem? ResolveRemote(ITaskItem item) {
+		var repository = item.GetMetadata("Repository").Trim();
+		var reference = item.GetMetadata("Ref").Trim();
+		var subPath = item.GetMetadata("Path").Trim().Replace('\\', '/').Trim('/');
+		if (reference.Length == 0) {
+			Log.LogError(null, "PRAGUETOOLS003", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' from " + repository + " needs a Ref: a tag, a branch or a full commit SHA.");
+			return null;
+		}
+
+		var root = Checkout(repository, reference, subPath);
+		if (root is null)
+			return null;
+		var source = subPath.Length == 0 ? root : FullPath(root, subPath);
+		var file = FullPath(source, item.ItemSpec);
+		if (!File.Exists(file)) {
+			Log.LogError(null, "PRAGUETOOLS004", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' is not in " + repository + " at " + reference + (subPath.Length == 0 ? "" : " under " + subPath) + " (looked for " + file + ").");
+			return null;
+		}
+
+		var roots = ImportRoots(item);
+		roots.Add(source);
+		var commit = Path.GetFileName(Path.GetDirectoryName(root)!);
+		return Output(item, file, roots, commit);
+	}
+
+	// The checkout directory for repository@reference sparse to subPath, or null when it
+	// is not cached and may not be fetched.
+	private string? Checkout(string repository, string reference, string subPath) {
+		var key = repository + "\n" + reference + "\n" + subPath;
+		if (_checkouts.TryGetValue(key, out var known))
+			return known;
+
+		var directory = CheckoutUncached(repository, reference, subPath);
+		_checkouts[key] = directory;
+		return directory;
+	}
+
+	private string? CheckoutUncached(string repository, string reference, string subPath) {
+		var locked = false;
+		string commit;
+		if (Sha.IsCommit(reference)) {
+			commit = reference.ToLowerInvariant();
+		} else if (!UpdateLock && GetLock().TryGet(repository, reference, out var lockedCommit)) {
+			commit = lockedCommit;
+			locked = true;
+		} else {
+			if (!NetworkAllowed(repository, reference))
+				return null;
+			commit = GetGit().ResolveRef(repository, reference);
+			if (GetLock().TryGet(repository, reference, out var previous) && previous != commit)
+				Log.LogMessage(MessageImportance.High, "prague.lock: " + repository + " " + reference + " moved from " + previous + " to " + commit + ".");
+			_lockUpdates[repository + " " + reference] = commit;
+			GetLock().Set(repository, reference, commit);
+		}
+
+		var directory = CacheDirectory(repository, commit, subPath);
+		if (Directory.Exists(directory))
+			return directory;
+		if (!NetworkAllowed(repository, reference))
+			return null;
+
+		using (FileLock.Acquire(directory + ".lock", LockTimeout)) {
+			if (Directory.Exists(directory))
+				return directory;
+
+			if (locked) {
+				// Online anyway: say so when the tag has moved, but keep building what the lock says.
+				var current = TryResolve(repository, reference);
+				if (current is not null && current != commit)
+					Log.LogWarning(null, "PRAGUETOOLS010", null, LockFile, 0, 0, 0, 0, repository + " " + reference + " now points at " + current + "; building the locked " + commit + ". Build with -p:PragueUpdateLock=true to follow it.");
+			}
+
+			Log.LogMessage(MessageImportance.High, "Prague.Tools: fetching " + repository + " " + reference + " (" + commit + ")" + (subPath.Length == 0 ? "" : " " + subPath));
+			var staging = directory + ".tmp-" + Guid.NewGuid().ToString("N");
+			try {
+				GetGit().Checkout(repository, commit, Sha.IsCommit(reference) ? null : reference, subPath, staging);
+				Files.DeleteDirectory(Path.Combine(staging, ".git"));
+				File.WriteAllText(Path.Combine(staging, ".prague-source"), repository + "\n" + reference + "\n" + commit + "\n" + subPath + "\n");
+				Directory.Move(staging, directory);
+			} finally {
+				Files.DeleteDirectory(staging);
+			}
+		}
+		return directory;
+	}
+
+	private string? TryResolve(string repository, string reference) {
+		try {
+			return GetGit().ResolveRef(repository, reference);
+		} catch (GitException) {
+			return null;
+		}
+	}
+
+	private bool NetworkAllowed(string repository, string reference) {
+		if (AllowNetwork)
+			return true;
+		var text = repository + " " + reference + " is not in the Prague schema cache, and this build may not fetch it" + (DesignTime ? " (design-time build); a normal build will." : " (PragueOffline). Build once online.");
+		if (DesignTime) {
+			Log.LogMessage(MessageImportance.Normal, text);
+			Complete = false;
+		}
+		else
+			Log.LogError(null, "PRAGUETOOLS005", null, null, 0, 0, 0, 0, text);
+		return false;
+	}
+
+	// <cache>/<hash of repository>/<commit>/<hash of path>: commits never change, so an
+	// entry, once moved into place, is never rewritten.
+	private string CacheDirectory(string repository, string commit, string subPath) {
+		var root = CacheRoot.Length > 0 ? FullPath(ProjectDirectory, CacheRoot) : DefaultCacheRoot();
+		var repoKey = Sha.Hex(repository.Trim().TrimEnd('/')).Substring(0, 16);
+		var pathKey = subPath.Length == 0 ? "root" : Sha.Hex(subPath).Substring(0, 12);
+		return Path.Combine(Path.Combine(Path.Combine(root, repoKey), commit), pathKey);
+	}
+
+	internal static string DefaultCacheRoot() {
+		var env = Environment.GetEnvironmentVariable("PRAGUE_CACHE");
+		if (!string.IsNullOrEmpty(env))
+			return Path.GetFullPath(env);
+		if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows))
+			return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "prague", "cache");
+		var xdg = Environment.GetEnvironmentVariable("XDG_CACHE_HOME");
+		var home = !string.IsNullOrEmpty(xdg) ? xdg! : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache");
+		return Path.Combine(home, "prague");
+	}
+
+	private void SaveLock() {
+		if (_lockUpdates.Count == 0 || LockFile.Length == 0)
+			return;
+		var path = FullPath(ProjectDirectory, LockFile);
+		// Inner builds of a multi-targeted project race on this file: merge under a lock.
+		using (FileLock.Acquire(Path.Combine(DefaultLockDirectory(), Sha.Hex(path).Substring(0, 16) + ".lock"), LockTimeout)) {
+			var current = RefLock.Load(path);
+			foreach (var update in _lockUpdates) {
+				var space = update.Key.IndexOf(' ');
+				current.Set(update.Key.Substring(0, space), update.Key.Substring(space + 1), update.Value);
+			}
+			current.Save(path);
+		}
+	}
+
+	private string DefaultLockDirectory() => Path.Combine(CacheRoot.Length > 0 ? FullPath(ProjectDirectory, CacheRoot) : DefaultCacheRoot(), "locks");
+
+	private RefLock GetLock() => _refLock ??= LockFile.Length == 0 ? new RefLock() : RefLock.Load(FullPath(ProjectDirectory, LockFile));
+
+	private Git GetGit() => _git ??= new Git(GitPath);
+
+	private List<string> ImportRoots(ITaskItem item) {
+		var roots = new List<string>();
+		foreach (var root in item.GetMetadata("ImportRoots").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)) {
+			if (root.Trim().Length > 0)
+				roots.Add(FullPath(ProjectDirectory, root.Trim()));
+		}
+		return roots;
+	}
+
+	private static ITaskItem Output(ITaskItem source, string file, List<string> importRoots, string? commit) {
+		var output = new TaskItem(file);
+		output.SetMetadata("ImportRoots", string.Join(";", importRoots));
+		output.SetMetadata("OriginalItemSpec", source.ItemSpec);
+		if (commit is not null) {
+			output.SetMetadata("Repository", source.GetMetadata("Repository").Trim());
+			output.SetMetadata("Ref", source.GetMetadata("Ref").Trim());
+			output.SetMetadata("Commit", commit);
+		}
+		return output;
+	}
+
+	private static string FullPath(string baseDirectory, string path) => Path.GetFullPath(Path.Combine(baseDirectory, path));
+}

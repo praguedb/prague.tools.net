@@ -1,0 +1,6 @@
+<Project>
+  <!-- Lets Visual Studio and Rider offer PragueSchema as a Build Action. -->
+  <ItemGroup>
+    <AvailableItemName Include="PragueSchema" />
+  </ItemGroup>
+</Project>

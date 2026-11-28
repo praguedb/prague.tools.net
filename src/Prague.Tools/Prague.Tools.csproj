@@ -1,0 +1,63 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    One project, two jobs: it builds the MSBuild task assembly (netstandard2.0, so both
+    Visual Studio's .NET Framework MSBuild and `dotnet build` load it), and it packs
+    Prague.Tools: build/ props+targets, the task under tasks/, and one praguec binary per
+    host RID under tools/<rid>/ from scripts/fetch-praguec.sh.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Prague.Tools</RootNamespace>
+    <AssemblyName>Prague.Tools.Tasks</AssemblyName>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+
+    <PackageId>Prague.Tools</PackageId>
+    <!-- <praguec version>.<our release, from 0>; the release workflow passes the real N. -->
+    <Version>$(PraguecVersion).0</Version>
+    <Authors>praguedb</Authors>
+    <Description>Compiles .prague schemas to C# before csc, local files or files from a git repository at a tag or commit. Bundles praguec $(PraguecVersion) for Linux, macOS and Windows on x64 and arm64.</Description>
+    <PackageTags>prague;praguec;codegen;messagepack;msbuild</PackageTags>
+    <PackageProjectUrl>https://github.com/praguedb/prague.tools.net</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/praguedb/prague.tools.net</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <DevelopmentDependency>true</DevelopmentDependency>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <!-- NU5100: the task dll sits outside lib/ on purpose. NU5128: no lib/ means no TFM groups. -->
+    <NoWarn>$(NoWarn);NU5100;NU5128</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Build.Framework" Version="18.12.2" PrivateAssets="all" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.Build.Utilities.Core" Version="18.12.2" PrivateAssets="all" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Prague.Tools.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="build/**" Pack="true" PackagePath="build/" />
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="$(PraguecArtifacts)**/praguec*" Pack="true" PackagePath="tools/" Visible="false" />
+  </ItemGroup>
+
+  <Target Name="_PragueToolsPackTask" BeforeTargets="_GetPackageFiles" DependsOnTargets="Build">
+    <ItemGroup>
+      <_PackageFiles Include="$(TargetPath)" PackagePath="tasks/netstandard2.0/" BuildAction="None" />
+    </ItemGroup>
+  </Target>
+
+  <!-- A package missing a host's binary fails on that host at build time; fail here instead. -->
+  <Target Name="_PragueToolsCheckBinaries" BeforeTargets="GenerateNuspec">
+    <ItemGroup>
+      <_PragueRid Include="linux-x64;linux-arm64;osx-x64;osx-arm64" Exe="praguec" />
+      <_PragueRid Include="win-x64;win-arm64" Exe="praguec.exe" />
+    </ItemGroup>
+    <Error Condition="!Exists('$(PraguecArtifacts)%(_PragueRid.Identity)/%(_PragueRid.Exe)')"
+           Text="praguec $(PraguecVersion) for %(_PragueRid.Identity) is missing from $(PraguecArtifacts). Run scripts/fetch-praguec.sh first." />
+  </Target>
+
+</Project>

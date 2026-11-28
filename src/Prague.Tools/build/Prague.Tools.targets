@@ -1,0 +1,116 @@
+<Project>
+  <!--
+    Prague.Tools: .prague schemas to C# before csc.
+
+      <PragueSchema Include="schemas/**/*.prague" />
+      <PragueSchema Include="currency.prague" Repository="https://github.com/org/schemas.git" Ref="v1.4.0" Path="prague" />
+
+    Item metadata
+      Repository   git URL; makes the item remote. Include is then a path under Path in that repository.
+      Ref          tag, branch or full commit SHA. Required for remote items.
+      Path         directory inside the repository; fetched sparse, and an import root.
+      ImportRoots  extra -I roots, ';'-separated, relative to the project, searched first.
+
+    Properties
+      PragueOutputDir    where generated .cs lands (default $(IntermediateOutputPath)prague/)
+      PragueLockFile     tag/branch -> commit record (default prague.lock next to the project)
+      PragueUpdateLock   true: re-resolve every Ref and rewrite the lock
+      PragueOffline      true: never touch the network; a schema not cached is an error
+      PragueCacheRoot    schema cache (default $PRAGUE_CACHE, else ~/.cache/prague, %LOCALAPPDATA%\prague\cache)
+      PraguecPath        a praguec binary to use instead of the bundled one
+      PragueGit          the git to run (default: git on PATH)
+  -->
+
+  <PropertyGroup>
+    <_PragueToolsRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</_PragueToolsRoot>
+    <_PragueTasksAssembly>$(_PragueToolsRoot)tasks/netstandard2.0/Prague.Tools.Tasks.dll</_PragueTasksAssembly>
+
+    <!-- The binary is picked by the machine running the build, not the project's RuntimeIdentifier. -->
+    <_PragueHostOS Condition="$([MSBuild]::IsOSPlatform('Windows'))">win</_PragueHostOS>
+    <_PragueHostOS Condition="'$(_PragueHostOS)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">osx</_PragueHostOS>
+    <_PragueHostOS Condition="'$(_PragueHostOS)' == ''">linux</_PragueHostOS>
+    <_PragueHostArch>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</_PragueHostArch>
+    <_PragueExe Condition="'$(_PragueHostOS)' == 'win'">praguec.exe</_PragueExe>
+    <_PragueExe Condition="'$(_PragueHostOS)' != 'win'">praguec</_PragueExe>
+    <PraguecPath Condition="'$(PraguecPath)' == ''">$(_PragueToolsRoot)tools/$(_PragueHostOS)-$(_PragueHostArch)/$(_PragueExe)</PraguecPath>
+
+    <PragueLockFile Condition="'$(PragueLockFile)' == ''">$(MSBuildProjectDirectory)/prague.lock</PragueLockFile>
+  </PropertyGroup>
+
+  <UsingTask TaskName="Prague.Tools.PragueResolveSchemas" AssemblyFile="$(_PragueTasksAssembly)" />
+  <UsingTask TaskName="Prague.Tools.PragueGenerate" AssemblyFile="$(_PragueTasksAssembly)" />
+
+  <!-- Entry point. Before BeforeCompile so _GenerateCompileDependencyCache hashes the generated files too;
+       CoreCompile for design-time builds, which call it directly, so IntelliSense sees the types on a fresh clone. -->
+  <Target Name="PragueCompile"
+          BeforeTargets="BeforeCompile;CoreCompile"
+          DependsOnTargets="_PragueResolve;_PragueGenerate;_PragueAddCompile"
+          Condition="'@(PragueSchema)' != '' or Exists('$(IntermediateOutputPath)prague.files.txt')" />
+
+  <Target Name="_PragueResolve">
+    <PropertyGroup>
+      <!-- Set here, not at evaluation: IntermediateOutputPath is defined after package targets are imported. -->
+      <PragueOutputDir Condition="'$(PragueOutputDir)' == ''">$(IntermediateOutputPath)prague/</PragueOutputDir>
+      <PragueOutputDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PragueOutputDir)'))</PragueOutputDir>
+      <_PragueStampFile>$(IntermediateOutputPath)prague.files.txt</_PragueStampFile>
+      <_PragueInputsFile>$(IntermediateOutputPath)prague.inputs.txt</_PragueInputsFile>
+      <_PragueDesignTime>false</_PragueDesignTime>
+      <_PragueDesignTime Condition="'$(DesignTimeBuild)' == 'true' or '$(BuildingProject)' == 'false'">true</_PragueDesignTime>
+      <_PragueAllowNetwork>true</_PragueAllowNetwork>
+      <_PragueAllowNetwork Condition="'$(_PragueDesignTime)' == 'true' or '$(PragueOffline)' == 'true'">false</_PragueAllowNetwork>
+    </PropertyGroup>
+
+    <PragueResolveSchemas Schemas="@(PragueSchema)"
+                          ProjectDirectory="$(MSBuildProjectDirectory)"
+                          LockFile="$(PragueLockFile)"
+                          CacheRoot="$(PragueCacheRoot)"
+                          GitPath="$(PragueGit)"
+                          AllowNetwork="$(_PragueAllowNetwork)"
+                          DesignTime="$(_PragueDesignTime)"
+                          UpdateLock="$(PragueUpdateLock)">
+      <Output TaskParameter="Resolved" ItemName="_PragueResolved" />
+      <Output TaskParameter="Complete" PropertyName="_PragueResolveComplete" />
+    </PragueResolveSchemas>
+
+    <!-- What the generate step's output depends on beyond file timestamps: the set of
+         schemas, their roots, the output directory and the praguec binary (whose path
+         carries the package version). Rewritten only when it changes. -->
+    <ItemGroup>
+      <_PragueInputsLine Include="praguec $(PraguecPath)" />
+      <_PragueInputsLine Include="output $(PragueOutputDir)" />
+      <_PragueInputsLine Include="@(_PragueResolved->'schema %(Identity) roots %(ImportRoots)')" />
+    </ItemGroup>
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(_PragueInputsFile)" Lines="@(_PragueInputsLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+
+    <!-- Someone deleted a generated file: the stamp no longer tells the truth. -->
+    <ReadLinesFromFile File="$(_PragueStampFile)" Condition="Exists('$(_PragueStampFile)')">
+      <Output TaskParameter="Lines" ItemName="_PraguePrevious" />
+    </ReadLinesFromFile>
+    <Delete Files="$(_PragueStampFile)" Condition="'@(_PraguePrevious)' != '' and !Exists('%(_PraguePrevious.Identity)')" />
+  </Target>
+
+  <Target Name="_PragueGenerate"
+          Condition="'$(_PragueResolveComplete)' == 'true'"
+          Inputs="@(_PragueResolved);$(PraguecPath);$(_PragueInputsFile)"
+          Outputs="$(_PragueStampFile)">
+    <PragueGenerate Praguec="$(PraguecPath)"
+                    Schemas="@(_PragueResolved)"
+                    OutputDir="$(PragueOutputDir)"
+                    WorkDir="$(IntermediateOutputPath)prague-work/"
+                    StampFile="$(_PragueStampFile)" />
+  </Target>
+
+  <Target Name="_PragueAddCompile">
+    <ReadLinesFromFile File="$(_PragueStampFile)" Condition="Exists('$(_PragueStampFile)')">
+      <Output TaskParameter="Lines" ItemName="_PragueGeneratedFile" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <!-- Remove first: an output directory inside the project is already in the default Compile glob.
+           By FullPath, because inside a target Remove compares item specs as strings. -->
+      <Compile Remove="@(_PragueGeneratedFile)" MatchOnMetadata="FullPath" />
+      <Compile Include="@(_PragueGeneratedFile)" />
+      <FileWrites Include="@(_PragueGeneratedFile);$(_PragueStampFile);$(_PragueInputsFile)" />
+    </ItemGroup>
+  </Target>
+</Project>
