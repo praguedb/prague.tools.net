@@ -34,30 +34,25 @@ internal static class Glob {
 		return new Regex(regex.Append('$').ToString(), RegexOptions.CultureInvariant);
 	}
 
-	/// <summary>The files under <paramref name="root"/> any pattern matches, full paths in ordinal order of their relative paths.</summary>
-	public static List<string> Expand(string root, IEnumerable<string> patterns) {
-		var regexes = new List<Regex>();
-		foreach (var pattern in patterns)
-			regexes.Add(Compile(pattern));
-
+	/// <summary>Every file under <paramref name="root"/>, as '/'-separated paths relative to it, in ordinal order.</summary>
+	public static List<string> ListFiles(string root) {
 		var relatives = new List<string>();
-		if (Directory.Exists(root)) {
-			var prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Length + 1;
-			foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) {
-				var relative = Path.GetFullPath(file).Substring(prefix).Replace('\\', '/');
-				foreach (var regex in regexes) {
-					if (regex.IsMatch(relative)) {
-						relatives.Add(relative);
-						break;
-					}
-				}
-			}
-		}
+		if (!Directory.Exists(root))
+			return relatives;
+		var prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Length + 1;
+		foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+			relatives.Add(Path.GetFullPath(file).Substring(prefix).Replace('\\', '/'));
 		relatives.Sort(System.StringComparer.Ordinal);
+		return relatives;
+	}
 
-		var files = new List<string>(relatives.Count);
-		foreach (var relative in relatives)
-			files.Add(Path.GetFullPath(Path.Combine(root, relative)));
-		return files;
+	/// <summary>A ';'-separated pattern list, trimmed, empty entries dropped.</summary>
+	public static List<string> Split(string patterns) {
+		var list = new List<string>();
+		foreach (var pattern in patterns.Split(';')) {
+			if (pattern.Trim().Length > 0)
+				list.Add(pattern.Trim());
+		}
+		return list;
 	}
 }

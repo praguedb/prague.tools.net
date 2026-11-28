@@ -206,4 +206,87 @@ public sealed class RemoteSchemaTests {
 		Assert.NotEqual(0, result.ExitCode);
 		Assert.Contains("error PRAGUETOOLS007", result.Text);
 	}
+
+	[Fact]
+	public void ANamedItemWithoutFilesTakesEverySchemaUnderPath() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("schemas", ("schemas/colors.prague", Colors), ("schemas/shapes/shape.prague", Shapes), ("other/x.prague", "not under Path"));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, $"""<PragueSchema Include="remote-schemas" Repository="{repo.Url}" Ref="v1" Path="schemas" />""");
+
+		consumer.BuildOk();
+
+		Assert.True(File.Exists(consumer.Generated("Color.cs")));
+		Assert.True(File.Exists(consumer.Generated("Shape.cs")));
+	}
+
+	[Fact]
+	public void ExcludeFilesDropsMatchesButImportsStillResolve() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("schemas", ("schemas/colors.prague", Colors), ("schemas/shapes/shape.prague", Shapes));
+		repo.Tag("v1");
+		// shape.prague imports colors.prague, which is excluded: resolved for the import, not generated.
+		var consumer = new Consumer(_package, $"""<PragueSchema Include="remote-schemas" Repository="{repo.Url}" Ref="v1" Path="schemas" ExcludeFiles="colors.prague" />""");
+
+		// Generation only: Shape's C# needs a Color type, which this project would have to bring.
+		consumer.BuildOk("-t:Restore");
+		// BuildingProject=true: a lone target is otherwise taken for a design-time build, which never fetches.
+		consumer.BuildOk("-t:PragueCompile", "-p:TargetFramework=net10.0", "-p:BuildingProject=true");
+
+		Assert.True(File.Exists(consumer.Generated("Shape.cs")));
+		Assert.False(File.Exists(consumer.Generated("Color.cs")));
+	}
+
+	[Fact]
+	public void WithoutPathTheWholeRepositoryIsTakenAndListed() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("schemas", ("schemas/colors.prague", Colors), ("README.md", "readme"));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, $"""<PragueSchema Include="everything" Repository="{repo.Url}" Ref="v1" ImportRoots="" />""");
+
+		var result = consumer.Build();
+
+		Assert.Equal(0, result.ExitCode);
+		Assert.Contains("everything takes 1 schemas from all of " + repo.Url + ": schemas/colors.prague", result.Text);
+	}
+
+	[Fact]
+	public void TheSameSchemaFromTwoItemsIsAnError() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("schemas", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, Remote(repo, "v1") + "\n" + AllOf(repo, "*.prague"));
+
+		var result = consumer.Build();
+
+		Assert.NotEqual(0, result.ExitCode);
+		Assert.Contains("error PRAGUETOOLS011", result.Text);
+	}
+
+	[Fact]
+	public void ARemoteNameUsedTwiceIsAnError() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("schemas", ("schemas/colors.prague", Colors), ("schemas/shapes/shape.prague", Shapes));
+		repo.Tag("v1");
+		var consumer = new Consumer(_package, AllOf(repo, "*.prague") + "\n" + AllOf(repo, "shapes/*.prague"));
+
+		var result = consumer.Build();
+
+		Assert.NotEqual(0, result.ExitCode);
+		Assert.Contains("error PRAGUETOOLS009", result.Text);
+	}
+
+	[Fact]
+	public void AWildcardInARemoteIncludeIsAnError() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("schemas", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		// Escaped, so it reaches Prague.Tools: unescaped, MSBuild would expand it here and drop the item.
+		var consumer = new Consumer(_package, $"""<PragueSchema Include="%2A.prague" Repository="{repo.Url}" Ref="v1" Path="schemas" />""");
+
+		var result = consumer.Build();
+
+		Assert.NotEqual(0, result.ExitCode);
+		Assert.Contains("error PRAGUETOOLS008", result.Text);
+	}
 }

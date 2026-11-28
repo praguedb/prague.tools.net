@@ -2,7 +2,7 @@ namespace Prague.Tools;
 
 using System;
 using System.Collections.Generic;
-using System.IO;
+using System.IO; using System.Runtime.InteropServices;
 using Microsoft.Build.Framework;
 using Microsoft.Build.Utilities;
 
@@ -49,14 +49,33 @@ public sealed class PragueResolveSchemas : Task {
 	public override bool Execute() {
 		var resolved = new List<ITaskItem>();
 		try {
+			var names = new HashSet<string>(StringComparer.Ordinal);
 			foreach (var item in Schemas) {
 				if (item.GetMetadata("Repository").Trim().Length == 0) {
 					var local = ResolveLocal(item);
 					if (local is not null)
 						resolved.Add(local);
-				} else {
-					ResolveRemote(item, resolved);
+					continue;
 				}
+				if (item.ItemSpec.IndexOfAny(new[] { '*', '?' }) >= 0) {
+					Log.LogError(null, "PRAGUETOOLS008", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' from " + item.GetMetadata("Repository").Trim() + ": a remote item's Include is a name or one file, never a wildcard. Put the glob in Files.");
+					continue;
+				}
+				if (!names.Add(item.ItemSpec)) {
+					Log.LogError(null, "PRAGUETOOLS009", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' is declared twice. Give each remote item its own Include name.");
+					continue;
+				}
+				ResolveRemote(item, resolved);
+			}
+
+			// One generator per file: two items selecting the same schema would generate its types twice.
+			var owners = new Dictionary<string, string>(RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+			foreach (var output in resolved) {
+				var owner = output.GetMetadata("OriginalItemSpec");
+				if (owners.TryGetValue(output.ItemSpec, out var first) && first != owner)
+					Log.LogError(null, "PRAGUETOOLS011", null, null, 0, 0, 0, 0, "Schema " + output.ItemSpec + " is selected by both PragueSchema '" + first + "' and '" + owner + "'. Select it from one item only.");
+				else
+					owners[output.ItemSpec] = owner;
 			}
 			SaveLock();
 		} catch (Exception e) when (e is GitException or IOException or FormatException or UnauthorizedAccessException) {
@@ -67,8 +86,8 @@ public sealed class PragueResolveSchemas : Task {
 	}
 
 	private ITaskItem? ResolveLocal(ITaskItem item) {
-		if (item.GetMetadata("Files").Trim().Length > 0) {
-			Log.LogError(null, "PRAGUETOOLS007", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' has Files but no Repository: Files selects schemas in a remote checkout. For local files, put the glob in Include.");
+		if (item.GetMetadata("Files").Trim().Length > 0 || item.GetMetadata("ExcludeFiles").Trim().Length > 0) {
+			Log.LogError(null, "PRAGUETOOLS007", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' has Files or ExcludeFiles but no Repository: they select schemas in a remote checkout. For local files, use Include and Exclude.");
 			return null;
 		}
 		var file = FullPath(ProjectDirectory, item.ItemSpec);
@@ -94,22 +113,47 @@ public sealed class PragueResolveSchemas : Task {
 		var source = subPath.Length == 0 ? root : FullPath(root, subPath);
 		var where = repository + " at " + reference + (subPath.Length == 0 ? "" : " under " + subPath);
 
-		// Files: globs matched in the checkout. MSBuild would expand a glob in Include against this project's
-		// own directory, where it matches nothing, so the item would silently vanish before reaching us.
-		var patterns = item.GetMetadata("Files").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+		// An item names one file (today's form: Include ends in .prague, no Files) or is a named set selected by
+		// Files (default **/*.prague) minus ExcludeFiles, matched inside Path in the checkout. The globs live in
+		// metadata because MSBuild would expand one in Include against this project's own directory, where it
+		// matches nothing, and the item would vanish before reaching us.
+		var patterns = Glob.Split(item.GetMetadata("Files"));
+		var excludes = Glob.Split(item.GetMetadata("ExcludeFiles"));
 		var files = new List<string>();
-		if (patterns.Length > 0) {
-			var trimmed = new List<string>();
+		if (patterns.Count > 0 || excludes.Count > 0 || !item.ItemSpec.EndsWith(".prague", StringComparison.OrdinalIgnoreCase)) {
+			var defaulted = patterns.Count == 0;
+			if (defaulted)
+				patterns.Add("**/*.prague");
+			var candidates = Glob.ListFiles(source);
+			candidates.Remove(".prague-source");
+			var selected = new SortedSet<string>(StringComparer.Ordinal);
 			foreach (var pattern in patterns) {
-				if (pattern.Trim().Length > 0)
-					trimmed.Add(pattern.Trim());
+				var regex = Glob.Compile(pattern);
+				var matched = false;
+				foreach (var candidate in candidates) {
+					if (regex.IsMatch(candidate)) {
+						selected.Add(candidate);
+						matched = true;
+					}
+				}
+				if (!matched) {
+					Log.LogError(null, "PRAGUETOOLS006", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "': Files pattern '" + pattern + "' matches nothing in " + where + ".");
+					return;
+				}
 			}
-			files = Glob.Expand(source, trimmed);
-			files.RemoveAll(f => Path.GetFileName(f) == ".prague-source");
-			if (files.Count == 0) {
-				Log.LogError(null, "PRAGUETOOLS006", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "': Files '" + string.Join(";", trimmed) + "' matches nothing in " + where + ".");
+			foreach (var exclude in excludes) {
+				var regex = Glob.Compile(exclude);
+				selected.RemoveWhere(regex.IsMatch);
+			}
+			if (selected.Count == 0) {
+				Log.LogError(null, "PRAGUETOOLS006", null, null, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "': ExcludeFiles leaves no schema in " + where + ".");
 				return;
 			}
+			foreach (var relative in selected)
+				files.Add(FullPath(source, relative));
+			// The whole repository, unscoped: say what that took.
+			if (defaulted && subPath.Length == 0)
+				Log.LogMessage(MessageImportance.High, "Prague.Tools: " + item.ItemSpec + " takes " + selected.Count + " schemas from all of " + repository + ": " + string.Join(", ", selected));
 		} else {
 			var file = FullPath(source, item.ItemSpec);
 			if (!File.Exists(file)) {
