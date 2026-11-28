@@ -33,6 +33,10 @@ public sealed class PragueGenerate : Task {
 	[Output]
 	public ITaskItem[] Generated { get; private set; } = Array.Empty<ITaskItem>();
 
+	/// <summary>Files of an earlier generation deleted because praguec no longer writes them.</summary>
+	[Output]
+	public ITaskItem[] Deleted { get; private set; } = Array.Empty<ITaskItem>();
+
 	private const string ManifestName = "prague-manifest.json";
 
 	private static readonly StringComparer PathComparer = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -63,10 +67,14 @@ public sealed class PragueGenerate : Task {
 		}
 
 		var keep = new HashSet<string>(generated, PathComparer);
+		var deleted = new List<ITaskItem>();
 		foreach (var stale in previous) {
-			if (stale.Length > 0 && !keep.Contains(stale) && File.Exists(stale))
-				File.Delete(stale);
+			if (stale.Length == 0 || keep.Contains(stale) || !File.Exists(stale))
+				continue;
+			File.Delete(stale);
+			deleted.Add(new TaskItem(stale));
 		}
+		Deleted = deleted.ToArray();
 
 		Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(StampFile))!);
 		File.WriteAllLines(StampFile, generated);

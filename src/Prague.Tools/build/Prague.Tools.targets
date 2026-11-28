@@ -98,7 +98,9 @@
                     Schemas="@(_PragueResolved)"
                     OutputDir="$(PragueOutputDir)"
                     WorkDir="$(IntermediateOutputPath)prague-work/"
-                    StampFile="$(_PragueStampFile)" />
+                    StampFile="$(_PragueStampFile)">
+      <Output TaskParameter="Deleted" ItemName="_PragueDeletedFile" />
+    </PragueGenerate>
   </Target>
 
   <Target Name="_PragueAddCompile">
@@ -109,6 +111,9 @@
       <!-- Remove first: an output directory inside the project is already in the default Compile glob.
            By FullPath, because inside a target Remove compares item specs as strings. -->
       <Compile Remove="@(_PragueGeneratedFile)" MatchOnMetadata="FullPath" />
+      <!-- A file deleted just now (the output directory moved) may still be in the Compile glob
+           MSBuild evaluated before it was deleted. -->
+      <Compile Remove="@(_PragueDeletedFile)" MatchOnMetadata="FullPath" />
       <Compile Include="@(_PragueGeneratedFile)" />
       <FileWrites Include="@(_PragueGeneratedFile);$(_PragueStampFile);$(_PragueInputsFile)" />
     </ItemGroup>

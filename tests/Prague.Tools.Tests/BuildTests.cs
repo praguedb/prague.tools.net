@@ -132,6 +132,20 @@ public sealed class LocalSchemaTests {
 	}
 
 	[Fact]
+	public void MovingTheOutputDirOutOfTheProjectNeedsNoClean() {
+		var consumer = new Consumer(_package, """<PragueSchema Include="schemas/*.prague" />""", properties: "<PragueOutputDir>gen/prague</PragueOutputDir>");
+		consumer.Write("schemas/order.prague", Order);
+		consumer.Write("Program.cs", Program);
+		consumer.BuildOk();
+
+		// gen/prague/Order.cs is in this build's evaluated Compile glob, then deleted as stale (CS2001 if kept).
+		consumer.BuildOk("-p:PragueOutputDir=");
+
+		Assert.False(File.Exists(Path.Combine(consumer.Directory, "gen", "prague", "Order.cs")));
+		Assert.True(File.Exists(Path.Combine(consumer.Directory, "obj", "Debug", "net10.0", "prague", "Order.cs")));
+	}
+
+	[Fact]
 	public void MultiTargetingGeneratesPerFramework() {
 		var consumer = new Consumer(_package, """<PragueSchema Include="schemas/*.prague" />""", targetFrameworks: "net9.0;net10.0");
 		consumer.Write("schemas/order.prague", Order);
