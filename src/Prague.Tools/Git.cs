@@ -85,8 +85,15 @@ internal sealed class Git {
 	}
 
 	private ProcessResult Run(string? directory, params string[] args) {
+		// A checkout in the cache nests .git/objects/pack/pack-<sha>.promisor several
+		// directories deep, past Windows' 260-character limit; Git for Windows lifts the
+		// limit with core.longpaths, and other platforms ignore the setting.
+		var all = new string[args.Length + 2];
+		all[0] = "-c";
+		all[1] = "core.longpaths=true";
+		Array.Copy(args, 0, all, 2, args.Length);
 		try {
-			return ProcessRunner.Run(_git, args, directory, Environment);
+			return ProcessRunner.Run(_git, all, directory, Environment);
 		} catch (Win32Exception e) {
 			throw new GitException("cannot run git (" + _git + "): " + e.Message + ". Install git, or set PragueGit to its path.");
 		}

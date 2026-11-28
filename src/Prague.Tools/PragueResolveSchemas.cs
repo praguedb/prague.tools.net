@@ -144,7 +144,8 @@ public sealed class PragueResolveSchemas : Task {
 			}
 
 			Log.LogMessage(MessageImportance.High, "Prague.Tools: fetching " + repository + " " + reference + " (" + commit + ")" + (subPath.Length == 0 ? "" : " " + subPath));
-			var staging = directory + ".tmp-" + Guid.NewGuid().ToString("N");
+			// Short on purpose: every character here is one fewer for git's paths below it.
+			var staging = directory + ".t" + Guid.NewGuid().ToString("N").Substring(0, 8);
 			try {
 				GetGit().Checkout(repository, commit, Sha.IsCommit(reference) ? null : reference, subPath, staging);
 				Files.DeleteDirectory(Path.Combine(staging, ".git"));
