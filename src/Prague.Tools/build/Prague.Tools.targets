@@ -16,6 +16,8 @@
       PragueLockFile     tag/branch -> commit record (default prague.lock next to the project)
       PragueUpdateLock   true: re-resolve every Ref and rewrite the lock
       PragueOffline      true: never touch the network; a schema not cached is an error
+      PragueImports      what praguec generates of the imported schemas: none, used or all. Default: none without a prague.mod;
+                         with one, praguec's default and each require's generate=
       PragueCacheRoot    schema cache (default $PRAGUE_CACHE, else ~/.cache/prague, %LOCALAPPDATA%\prague\cache)
       PraguecPath        a praguec binary to use instead of the bundled one
       PragueGit          the git to run (default: git on PATH)
@@ -39,6 +41,7 @@
 
   <UsingTask TaskName="Prague.Tools.PragueResolveSchemas" AssemblyFile="$(_PragueTasksAssembly)" />
   <UsingTask TaskName="Prague.Tools.PragueGenerate" AssemblyFile="$(_PragueTasksAssembly)" />
+  <UsingTask TaskName="Prague.Tools.PragueModUpdate" AssemblyFile="$(_PragueTasksAssembly)" />
 
   <!-- Entry point. Before BeforeCompile so _GenerateCompileDependencyCache hashes the generated files too;
        CoreCompile for design-time builds, which call it directly, so IntelliSense sees the types on a fresh clone. -->
@@ -70,7 +73,24 @@
                           UpdateLock="$(PragueUpdateLock)">
       <Output TaskParameter="Resolved" ItemName="_PragueResolved" />
       <Output TaskParameter="Complete" PropertyName="_PragueResolveComplete" />
+      <Output TaskParameter="ModFile" PropertyName="_PragueModFile" />
     </PragueResolveSchemas>
+
+    <PropertyGroup>
+      <_PragueModLock Condition="'$(_PragueModFile)' != ''">$([System.IO.Path]::GetDirectoryName('$(_PragueModFile)'))/prague.lock</_PragueModLock>
+      <_PragueOffline>false</_PragueOffline>
+      <_PragueOffline Condition="'$(_PragueAllowNetwork)' != 'true'">true</_PragueOffline>
+      <_PragueImports>$(PragueImports)</_PragueImports>
+      <!-- Without a prague.mod Prague.Tools generates exactly the selected schemas, as before praguec rc.9. -->
+      <_PragueImports Condition="'$(_PragueImports)' == '' and '$(_PragueModFile)' == ''">none</_PragueImports>
+      <_PragueModCache Condition="'$(PragueCacheRoot)' != ''">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PragueCacheRoot)', 'mod'))</_PragueModCache>
+    </PropertyGroup>
+
+    <!-- -p:PragueUpdateLock=true with a prague.mod: praguec re-resolves every require and rewrites its lock. -->
+    <PragueModUpdate Condition="'$(_PragueModFile)' != '' and '$(PragueUpdateLock)' == 'true' and '$(_PragueAllowNetwork)' == 'true' and '$(_PragueResolveComplete)' == 'true'"
+                     Praguec="$(PraguecPath)"
+                     ModFile="$(_PragueModFile)"
+                     ModuleCache="$(_PragueModCache)" />
 
     <!-- What the generate step's output depends on beyond file timestamps: the set of
          schemas, their roots, the output directory and the praguec binary (whose path
@@ -78,10 +98,15 @@
     <ItemGroup>
       <_PragueInputsLine Include="praguec $(PraguecPath)" />
       <_PragueInputsLine Include="output $(PragueOutputDir)" />
+      <_PragueInputsLine Include="imports $(_PragueImports)" />
+      <_PragueInputsLine Include="mod $(_PragueModFile)" />
       <_PragueInputsLine Include="@(_PragueResolved->'schema %(Identity) roots %(ImportRoots)')" />
       <!-- Timestamp inputs: the files praguec generates. A Generate="false" item is a folder, which
            MSBuild would always see as out of date; its path (with the commit) is in the lines above. -->
       <_PragueGenerateInput Include="@(_PragueResolved)" Condition="'%(_PragueResolved.Generate)' != 'false'" />
+      <!-- praguec reads these: editing a require, or a lock update, regenerates. -->
+      <_PragueGenerateInput Include="$(_PragueModFile)" Condition="'$(_PragueModFile)' != ''" />
+      <_PragueGenerateInput Include="$(_PragueModLock)" Condition="'$(_PragueModLock)' != '' and Exists('$(_PragueModLock)')" />
     </ItemGroup>
     <MakeDir Directories="$(IntermediateOutputPath)" />
     <WriteLinesToFile File="$(_PragueInputsFile)" Lines="@(_PragueInputsLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
@@ -101,7 +126,11 @@
                     Schemas="@(_PragueResolved)"
                     OutputDir="$(PragueOutputDir)"
                     WorkDir="$(IntermediateOutputPath)prague-work/"
-                    StampFile="$(_PragueStampFile)">
+                    StampFile="$(_PragueStampFile)"
+                    Imports="$(_PragueImports)"
+                    Offline="$(_PragueOffline)"
+                    DesignTime="$(_PragueDesignTime)"
+                    ModuleCache="$(_PragueModCache)">
       <Output TaskParameter="Deleted" ItemName="_PragueDeletedFile" />
     </PragueGenerate>
   </Target>

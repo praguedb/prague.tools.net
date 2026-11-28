@@ -91,9 +91,10 @@ only:
 <PragueSchema Include="Caches/funds.prague" />   <!-- imports exchange-rate.prague -->
 ```
 
-praguec generates code only for the files you list. An import makes a schema's
-types visible to the importer but does not generate them, so list every schema
-whose types you need.
+Without a `prague.mod`, praguec generates code only for the files you list. An
+import makes a schema's types visible to the importer but does not generate
+them, so list every schema whose types you need. With a `prague.mod`, see
+[below](#praguemod).
 
 ## Remote schemas
 
@@ -133,6 +134,43 @@ With the cache warm and every ref in the lock, a build makes no network calls
 and does not run git. `-p:PragueOffline=true` makes that a rule: a schema that
 is not cached is then an error.
 
+### prague.mod
+
+praguec can resolve remote schemas itself: a `prague.mod` names each module and
+its ref, and a schema imports a module's file by path.
+
+```
+prague 1
+require github.com/org/svc-currency-manager/schemas currency-manager-schemas/v1.0.0
+```
+
+```
+import "github.com/org/svc-currency-manager/schemas/exchange-rate.prague";
+```
+
+```xml
+<PragueSchema Include="Caches/*.prague" />
+```
+
+Prague.Tools looks for a `prague.mod` the way praguec does, walking up from each
+local schema's directory. When it finds one:
+
+- praguec fetches the modules and writes its own `prague.lock` beside
+  `prague.mod`, with a content hash per module. A remote `PragueSchema` item is
+  then an error (`PRAGUETOOLS012`): use `require` instead.
+- praguec also generates the imported declarations your schemas use. If a
+  package already brings those types, put `generate=none` on the require, or
+  set `PragueImports` to `none`.
+- Editing `prague.mod` or its lock regenerates.
+- `PragueOffline`, `PragueUpdateLock` and `PragueCacheRoot` keep their meaning.
+  `PragueUpdateLock` runs `praguec mod download -update`, which follows moved
+  refs and rewrites the lock. The module cache is `mod/` under `PragueCacheRoot`
+  when that is set, otherwise praguec's own.
+- Design-time builds pass `--offline`. A module that is not cached yet skips
+  generation until the first real build.
+
+Edit `prague.mod` by hand or with `praguec mod require <module> <ref>`.
+
 ## Builds
 
 **Output.** Generated files go to `$(IntermediateOutputPath)prague/`
@@ -168,6 +206,7 @@ Prague.Tools' own errors and warnings use the `PRAGUETOOLS` prefix.
 | `PragueLockFile` | `prague.lock` beside the project | the ref-to-commit record |
 | `PragueUpdateLock` | `false` | re-resolve every `Ref` and rewrite the lock |
 | `PragueOffline` | `false` | never touch the network |
+| `PragueImports` | `none` without a `prague.mod`; praguec's default with one | which imported declarations praguec generates: `none`, `used` or `all` |
 | `PragueCacheRoot` | see above | the schema cache |
 | `PraguecPath` | the bundled binary | use another praguec |
 | `PragueGit` | `git` on `PATH` | use another git |

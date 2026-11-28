@@ -43,12 +43,21 @@ public sealed class PackageFixture : IDisposable {
 public sealed class PackageCollection : ICollectionFixture<PackageFixture> { }
 
 internal static class Dotnet {
-	public static ProcessResult Run(string directory, params string[] args) => ProcessRunner.Run("dotnet", args, directory, new Dictionary<string, string> {
-		// A long-lived MSBuild node would keep an older task assembly loaded.
-		["MSBUILDDISABLENODEREUSE"] = "1",
-		["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
-		["DOTNET_NOLOGO"] = "1",
-	});
+	public static ProcessResult Run(string directory, params string[] args) => Run(directory, null, args);
+
+	public static ProcessResult Run(string directory, IReadOnlyDictionary<string, string>? extra, params string[] args) {
+		var environment = new Dictionary<string, string> {
+			// A long-lived MSBuild node would keep an older task assembly loaded.
+			["MSBUILDDISABLENODEREUSE"] = "1",
+			["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+			["DOTNET_NOLOGO"] = "1",
+		};
+		if (extra is not null) {
+			foreach (var pair in extra)
+				environment[pair.Key] = pair.Value;
+		}
+		return ProcessRunner.Run("dotnet", args, directory, environment);
+	}
 }
 
 // A throwaway project referencing the packed Prague.Tools. Generated code is
@@ -111,12 +120,15 @@ internal sealed class Consumer {
 		return path;
 	}
 
+	/// <summary>Extra environment for builds, e.g. git url rewrites for praguec's module fetches.</summary>
+	public Dictionary<string, string> Environment { get; } = new();
+
 	public string Generated(string file, string tfm = "net10.0") => Path.Combine(Directory, "obj", "Debug", tfm, "prague", file);
 
 	public ProcessResult Build(params string[] args) {
 		var all = new List<string> { "build", Directory };
 		all.AddRange(args);
-		return Dotnet.Run(Directory, all.ToArray());
+		return Dotnet.Run(Directory, Environment, all.ToArray());
 	}
 
 	public ProcessResult BuildOk(params string[] args) {

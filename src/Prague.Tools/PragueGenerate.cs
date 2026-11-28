@@ -30,6 +30,18 @@ public sealed class PragueGenerate : Task {
 
 	public string Language { get; set; } = "cs";
 
+	/// <summary>--imports: none, used or all. Empty leaves praguec's default (and prague.mod's generate=).</summary>
+	public string Imports { get; set; } = "";
+
+	/// <summary>--offline: praguec fetches no module.</summary>
+	public bool Offline { get; set; }
+
+	/// <summary>A design-time build: a module that is not cached yet skips generation instead of failing.</summary>
+	public bool DesignTime { get; set; }
+
+	/// <summary>PRAGUE_MODCACHE for praguec's module cache; empty leaves praguec's default.</summary>
+	public string ModuleCache { get; set; } = "";
+
 	[Output]
 	public ITaskItem[] Generated { get; private set; } = Array.Empty<ITaskItem>();
 
@@ -38,6 +50,8 @@ public sealed class PragueGenerate : Task {
 	public ITaskItem[] Deleted { get; private set; } = Array.Empty<ITaskItem>();
 
 	private const string ManifestName = "prague-manifest.json";
+
+	private bool _skipped;
 
 	private static readonly StringComparer PathComparer = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
@@ -51,6 +65,8 @@ public sealed class PragueGenerate : Task {
 			try {
 				if (!Run(scratch))
 					return false;
+				if (_skipped)
+					return true;
 				// Manifest paths are relative to the manifest's directory: keep it inside out/.
 				var output = Path.Combine(scratch, "out");
 				foreach (var relative in Manifest.ReadFiles(Path.Combine(output, ManifestName))) {
@@ -88,6 +104,12 @@ public sealed class PragueGenerate : Task {
 
 	private bool Run(string scratch) {
 		var args = new List<string> { "generate", "--lang", Language };
+		if (Offline)
+			args.Add("--offline");
+		if (Imports.Length > 0) {
+			args.Add("--imports");
+			args.Add(Imports);
+		}
 		foreach (var root in ImportRoots()) {
 			args.Add("-I");
 			args.Add(root);
@@ -102,16 +124,25 @@ public sealed class PragueGenerate : Task {
 			args.Add(schema.ItemSpec);
 
 		Directory.CreateDirectory(scratch);
-		Log.LogCommandLine(MessageImportance.Low, Praguec + " " + CommandLine.Join(args));
-		var result = Start(args);
+		var result = Prague.Tools.Praguec.Run(Log, Praguec, args, null, Prague.Tools.Praguec.Environment(ModuleCache));
 		if (result is null)
 			return false;
 
+		if (result.Value.ExitCode == Prague.Tools.Praguec.ExitNotCached) {
+			if (DesignTime) {
+				// A required module is not fetched yet, and design-time builds never fetch: the first build will.
+				Log.LogMessage(MessageImportance.Low, "Prague.Tools: " + result.Value.Text);
+				_skipped = true;
+				return true;
+			}
+			Log.LogError(null, "PRAGUETOOLS005", null, null, 0, 0, 0, 0, result.Value.Text + " Build once with the network to fetch it, or turn PragueOffline off.");
+			return false;
+		}
+
 		// --error-format msvs prints `file(line,col): error CODE: text`, MSBuild's
-		// canonical form: LogMessageFromText turns those into errors and warnings with a
-		// location, and logs any other line as a message.
-		foreach (var line in result.Value.Output)
-			Log.LogMessageFromText(line, MessageImportance.Normal);
+		// canonical form: those become errors and warnings with a location; any other
+		// line is a message.
+		Prague.Tools.Praguec.LogOutput(Log, result.Value.Output);
 
 		if (result.Value.ExitCode == 0)
 			return true;
@@ -120,23 +151,6 @@ public sealed class PragueGenerate : Task {
 		return false;
 	}
 
-	private ProcessResult? Start(List<string> args) {
-		if (!File.Exists(Praguec)) {
-			Log.LogError(null, "PRAGUETOOLS022", null, null, 0, 0, 0, 0, "praguec is not at " + Praguec + ". Prague.Tools ships linux, osx and win binaries for x64 and arm64; on another host set PraguecPath.");
-			return null;
-		}
-		try {
-			return ProcessRunner.Run(Praguec, args);
-		} catch (Win32Exception) when (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
-			// NuGet extraction drops the exec bit: restore it once and retry.
-			var chmod = ProcessRunner.Run("chmod", new[] { "+x", Praguec });
-			if (chmod.ExitCode != 0) {
-				Log.LogError(null, "PRAGUETOOLS023", null, null, 0, 0, 0, 0, "praguec at " + Praguec + " is not executable and chmod +x failed: " + chmod.Text);
-				return null;
-			}
-			return ProcessRunner.Run(Praguec, args);
-		}
-	}
 
 	// Each schema's ImportRoots in order, then the schema's own directory (praguec's
 	// default, which explicit -I flags would otherwise switch off), without repeats.

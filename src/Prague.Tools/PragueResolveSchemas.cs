@@ -33,6 +33,13 @@ public sealed class PragueResolveSchemas : Task {
 
 	public bool UpdateLock { get; set; }
 
+	/// <summary>
+	/// The prague.mod praguec will use, found as praguec finds it: walking up from each local
+	/// schema's directory. With one, praguec fetches remote modules and owns prague.lock.
+	/// </summary>
+	[Output]
+	public string ModFile { get; set; } = "";
+
 	[Output]
 	public ITaskItem[] Resolved { get; private set; } = Array.Empty<ITaskItem>();
 
@@ -48,6 +55,7 @@ public sealed class PragueResolveSchemas : Task {
 
 	public override bool Execute() {
 		var resolved = new List<ITaskItem>();
+		ModFile = FindModFile();
 		try {
 			var names = new HashSet<string>(StringComparer.Ordinal);
 			foreach (var item in Schemas) {
@@ -55,6 +63,10 @@ public sealed class PragueResolveSchemas : Task {
 					var local = ResolveLocal(item);
 					if (local is not null)
 						resolved.Add(local);
+					continue;
+				}
+				if (ModFile.Length > 0) {
+					Log.LogError(null, "PRAGUETOOLS012", null, ModFile, 0, 0, 0, 0, "PragueSchema '" + item.ItemSpec + "' has a Repository, but " + ModFile + " is there: with a prague.mod, praguec fetches remote schemas. Add `require <module> <ref>` to prague.mod, import by module path, and drop the remote item.");
 					continue;
 				}
 				if (item.ItemSpec.IndexOfAny(new[] { '*', '?' }) >= 0) {
@@ -330,6 +342,20 @@ public sealed class PragueResolveSchemas : Task {
 				roots.Add(FullPath(ProjectDirectory, root.Trim()));
 		}
 		return roots;
+	}
+
+	private string FindModFile() {
+		foreach (var item in Schemas) {
+			if (item.GetMetadata("Repository").Trim().Length > 0)
+				continue;
+			var path = FullPath(ProjectDirectory, item.ItemSpec);
+			for (var directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path); !string.IsNullOrEmpty(directory); directory = Path.GetDirectoryName(directory)) {
+				var mod = Path.Combine(directory!, "prague.mod");
+				if (File.Exists(mod))
+					return mod;
+			}
+		}
+		return "";
 	}
 
 	private static bool ImportOnly(ITaskItem item) => string.Equals(item.GetMetadata("Generate").Trim(), "false", StringComparison.OrdinalIgnoreCase);

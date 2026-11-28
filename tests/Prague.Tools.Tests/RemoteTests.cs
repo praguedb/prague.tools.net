@@ -336,3 +336,124 @@ public sealed class RemoteSchemaTests {
 		Assert.False(File.Exists(consumer.Generated("Color.cs")));
 	}
 }
+
+// A prague.mod beside the project: praguec resolves the remote modules and owns prague.lock.
+[Collection("package")]
+public sealed class PragueModTests {
+	private const string Colors = "revision 1;\n\nnamespace Remote.Colors;\n\nenum Color {\n  RED = 0;\n}\n";
+	private const string MoreColors = "revision 1;\n\nnamespace Remote.Colors;\n\nenum Color {\n  RED = 0;\n  BLUE = 1;\n}\n";
+	private const string Module = "example.test/org/colors.git/schemas";
+	private const string Paint = "revision 1;\n\nnamespace Local;\n\nimport \"" + Module + "/colors.prague\";\n\nrecord Paint {\n  Color color = 1;\n}\n";
+
+	private readonly PackageFixture _package;
+
+	public PragueModTests(PackageFixture package) => _package = package;
+
+	// The module's host is never contacted: git rewrites it to the repository on disk.
+	private Consumer ModConsumer(SchemaRepo repo, string require, string items = """<PragueSchema Include="paint.prague" />""") {
+		var consumer = new Consumer(_package, items);
+		consumer.Environment["GIT_CONFIG_COUNT"] = "1";
+		consumer.Environment["GIT_CONFIG_KEY_0"] = "url." + repo.Url + ".insteadOf";
+		consumer.Environment["GIT_CONFIG_VALUE_0"] = "https://example.test/org/colors.git";
+		consumer.Write("prague.mod", "prague 1\nrequire " + Module + " " + require + "\n");
+		consumer.Write("paint.prague", Paint);
+		return consumer;
+	}
+
+	private static string Lock(Consumer consumer) => File.ReadAllText(Path.Combine(consumer.Directory, "prague.lock"));
+
+	[Fact]
+	public void PraguecFetchesTheModuleAndOwnsTheLock() {
+		var repo = new SchemaRepo(_package.Root);
+		var commit = repo.Commit("colors", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = ModConsumer(repo, "v1");
+
+		var first = consumer.BuildOk();
+		var written = File.GetLastWriteTimeUtc(consumer.Generated("Paint.cs"));
+		var second = consumer.BuildOk("-v:d");
+
+		Assert.True(File.Exists(consumer.Generated("Paint.cs")));
+		Assert.True(File.Exists(consumer.Generated("Color.cs")));
+		Assert.Contains("Prague.Tools: updated", first.Text);
+		Assert.Contains(Module + " v1 " + commit + " sha256:", Lock(consumer));
+		Assert.DoesNotContain("remote PragueSchema", Lock(consumer));
+		Assert.Contains("Skipping target \"_PragueGenerate\" because all output files are up-to-date", second.Text);
+		Assert.Equal(written, File.GetLastWriteTimeUtc(consumer.Generated("Paint.cs")));
+		Assert.True(Directory.Exists(Path.Combine(consumer.Cache, "mod")));
+	}
+
+	[Fact]
+	public void PragueImportsNoneGeneratesOnlyTheProjectsSchemas() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("colors", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = ModConsumer(repo, "v1");
+		consumer.Write("Color.cs", "namespace Remote.Colors;\npublic enum Color { RED = 0 }\n");
+
+		consumer.BuildOk("-p:PragueImports=none");
+
+		Assert.True(File.Exists(consumer.Generated("Paint.cs")));
+		Assert.False(File.Exists(consumer.Generated("Color.cs")));
+	}
+
+	[Fact]
+	public void ARemoteItemBesideAPragueModIsAnError() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("colors", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = ModConsumer(repo, "v1", $"""<PragueSchema Include="paint.prague" /><PragueSchema Include="schemas" Repository="{repo.Url}" Ref="v1" />""");
+
+		var result = consumer.Build();
+
+		Assert.NotEqual(0, result.ExitCode);
+		Assert.Contains("error PRAGUETOOLS012", result.Text);
+	}
+
+	[Fact]
+	public void DesignTimeWithAPragueModNeverFetches() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("colors", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = ModConsumer(repo, "v1");
+		consumer.BuildOk("-t:Restore");
+
+		consumer.BuildOk("-t:CoreCompile", "-p:TargetFramework=net10.0", "-p:DesignTimeBuild=true", "-p:SkipCompilerExecution=true", "-p:ProvideCommandLineArgs=true");
+
+		Assert.False(File.Exists(consumer.Generated("Paint.cs")));
+		Assert.False(File.Exists(Path.Combine(consumer.Directory, "prague.lock")));
+	}
+
+	[Fact]
+	public void OfflineWithAPragueModAndAColdCacheIsAnError() {
+		var repo = new SchemaRepo(_package.Root);
+		repo.Commit("colors", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = ModConsumer(repo, "v1");
+
+		var result = consumer.Build("-p:PragueOffline=true");
+
+		Assert.NotEqual(0, result.ExitCode);
+		Assert.Contains("error PRAGUETOOLS005", result.Text);
+	}
+
+	[Fact]
+	public void AMovedTagBuildsTheLockedCommitUntilUpdateLock() {
+		var repo = new SchemaRepo(_package.Root);
+		var first = repo.Commit("colors", ("schemas/colors.prague", Colors));
+		repo.Tag("v1");
+		var consumer = ModConsumer(repo, "v1");
+		consumer.BuildOk();
+
+		var moved = repo.Commit("more colors", ("schemas/colors.prague", MoreColors));
+		repo.Tag("v1", force: true);
+		consumer.BuildOk();
+		Assert.DoesNotContain("Blue", File.ReadAllText(consumer.Generated("Color.cs")));
+		Assert.Contains(first, Lock(consumer));
+
+		consumer.BuildOk("-p:PragueUpdateLock=true");
+
+		Assert.Contains("Blue", File.ReadAllText(consumer.Generated("Color.cs")));
+		Assert.Contains(moved, Lock(consumer));
+	}
+}
