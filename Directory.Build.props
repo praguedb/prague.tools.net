@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- The one pin: the praguec release this repo bundles. scripts/fetch-praguec.sh reads the same file. -->
+    <PraguecVersion>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)praguec.version').Trim())</PraguecVersion>
+    <PraguecArtifacts>$(MSBuildThisFileDirectory)artifacts/praguec/$(PraguecVersion)/</PraguecArtifacts>
+  </PropertyGroup>
+</Project>

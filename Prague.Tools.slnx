@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Prague.Tools/Prague.Tools.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Prague.Tools.Tests/Prague.Tools.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,9 @@
+bin/
+obj/
+artifacts/
+.prague/
+*.user
+.vs/
+.idea/
+TestResults/
+samples/.packages/
