@@ -54,21 +54,14 @@ public sealed class PragueGenerate : Task {
 	private bool _skipped;
 
 	/// <summary>
-	/// A global analyzer config marking every generated file generated_code = true, so analyzers and
-	/// `dotnet format` leave praguec's output alone without a header in it. Global config sections
-	/// are exact paths, not globs: one per file.
+	/// An .editorconfig in the output directory marking its .cs files generated_code = true, so
+	/// analyzers and `dotnet format` leave praguec's output alone without a header in it. Found by
+	/// location like any .editorconfig, so no paths to match; not root, so parent settings still apply.
 	/// </summary>
-	public string GlobalConfigFile { get; set; } = "";
-
-	private void WriteGlobalConfig(List<string> generated) {
-		var lines = new List<string> { "# Written by Prague.Tools: praguec's output is generated code.", "is_global = true" };
-		foreach (var file in generated) {
-			lines.Add("");
-			lines.Add("[" + file.Replace('\\', '/') + "]");
-			lines.Add("generated_code = true");
-		}
-		var path = Path.GetFullPath(GlobalConfigFile);
-		var text = string.Join("\n", lines) + "\n";
+	private static void WriteEditorConfig(string outputDir) {
+		const string text = "# Written by Prague.Tools: praguec's output is generated code.\n[*.cs]\ngenerated_code = true\n";
+		Directory.CreateDirectory(outputDir);
+		var path = Path.Combine(outputDir, ".editorconfig");
 		if (!File.Exists(path) || File.ReadAllText(path) != text)
 			File.WriteAllText(path, text);
 	}
@@ -114,8 +107,8 @@ public sealed class PragueGenerate : Task {
 
 		Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(StampFile))!);
 		File.WriteAllLines(StampFile, generated);
-		if (GlobalConfigFile.Length > 0)
-			WriteGlobalConfig(generated);
+		if (generated.Count > 0)
+			WriteEditorConfig(outputDir);
 
 		var items = new ITaskItem[generated.Count];
 		for (var i = 0; i < items.Length; i++)

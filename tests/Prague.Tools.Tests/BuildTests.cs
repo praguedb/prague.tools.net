@@ -187,7 +187,7 @@ public sealed class LocalSchemaTests {
 		// The project asks for tabs; praguec writes spaces. Its output must not count.
 		consumer.Write(".editorconfig", "root = true\n\n[*.cs]\nindent_style = tab\nindent_size = tab\n\n[Stubs.cs]\ngenerated_code = true\n");
 		consumer.BuildOk();
-		var configFile = Path.Combine(consumer.Directory, "obj", "Debug", "net10.0", "prague.globalconfig");
+		var configFile = Path.Combine(Path.GetDirectoryName(consumer.Generated("Order.cs"))!, ".editorconfig");
 		var config = File.ReadAllText(configFile);
 
 		var format = Dotnet.Run(consumer.Directory, "format", "whitespace", "--verify-no-changes");
@@ -195,8 +195,7 @@ public sealed class LocalSchemaTests {
 		File.Delete(configFile);
 		var control = Dotnet.Run(consumer.Directory, "format", "whitespace", "--verify-no-changes");
 
-		Assert.Contains("is_global = true", config);
-		Assert.Contains("[" + consumer.Generated("Order.cs").Replace('\\', '/') + "]\ngenerated_code = true", config);
+		Assert.Contains("[*.cs]\ngenerated_code = true", config);
 		Assert.True(format.ExitCode == 0, format.Text);
 		Assert.NotEqual(0, control.ExitCode);
 		Assert.Contains("Order.cs", control.Text);
