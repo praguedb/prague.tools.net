@@ -191,9 +191,8 @@ public sealed class LocalSchemaTests {
 		var config = File.ReadAllText(configFile);
 
 		var format = Dotnet.Run(consumer.Directory, "format", "whitespace", "--verify-no-changes");
-		// Control: without the config, the same check flags praguec's output.
-		File.Delete(configFile);
-		var control = Dotnet.Run(consumer.Directory, "format", "whitespace", "--verify-no-changes");
+		// Control: told to include generated code, the same check flags praguec's output.
+		var control = Dotnet.Run(consumer.Directory, "format", "whitespace", "--verify-no-changes", "--include-generated");
 
 		Assert.Contains("[*.cs]\ngenerated_code = true", config);
 		Assert.True(format.ExitCode == 0, format.Text);
