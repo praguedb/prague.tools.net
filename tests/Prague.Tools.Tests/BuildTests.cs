@@ -179,4 +179,26 @@ public sealed class LocalSchemaTests {
 		Assert.True(File.Exists(consumer.Generated("Paint.cs")));
 		Assert.False(File.Exists(consumer.Generated("Color.cs")));
 	}
+
+	[Fact]
+	public void TheOutputIsGeneratedCodeToAnalyzersAndFormat() {
+		var consumer = new Consumer(_package, """<PragueSchema Include="schemas/order.prague" />""");
+		consumer.Write("schemas/order.prague", Order);
+		// The project asks for tabs; praguec writes spaces. Its output must not count.
+		consumer.Write(".editorconfig", "root = true\n\n[*.cs]\nindent_style = tab\nindent_size = tab\n\n[Stubs.cs]\ngenerated_code = true\n");
+		consumer.BuildOk();
+		var configFile = Path.Combine(consumer.Directory, "obj", "Debug", "net10.0", "prague.globalconfig");
+		var config = File.ReadAllText(configFile);
+
+		var format = Dotnet.Run(consumer.Directory, "format", "whitespace", "--verify-no-changes");
+		// Control: without the config, the same check flags praguec's output.
+		File.Delete(configFile);
+		var control = Dotnet.Run(consumer.Directory, "format", "whitespace", "--verify-no-changes");
+
+		Assert.Contains("is_global = true", config);
+		Assert.Contains("[" + consumer.Generated("Order.cs").Replace('\\', '/') + "]\ngenerated_code = true", config);
+		Assert.True(format.ExitCode == 0, format.Text);
+		Assert.NotEqual(0, control.ExitCode);
+		Assert.Contains("Order.cs", control.Text);
+	}
 }

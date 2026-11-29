@@ -188,6 +188,12 @@ Edit `prague.mod` by hand or with `praguec mod require <module>@<version>`.
 `PragueOutputDir` to put them somewhere else. A directory inside the project
 works; the files are not compiled twice.
 
+**Generated code.** Prague.Tools writes `prague.globalconfig` next to its
+stamp, marking each generated file `generated_code = true`, and passes it to
+the compiler. Analyzers and `dotnet format` then skip praguec's output, so an
+`.editorconfig` that asks for tabs does not fail on its 4-space indentation.
+The files themselves carry no generated-code header.
+
 **Incremental.** Generation runs only when a listed schema, the set of schemas,
 their import roots, the output directory or the praguec binary changes. A new
 Prague.Tools version counts, because the binary's path includes it. Files whose

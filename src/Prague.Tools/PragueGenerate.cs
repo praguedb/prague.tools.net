@@ -53,6 +53,26 @@ public sealed class PragueGenerate : Task {
 
 	private bool _skipped;
 
+	/// <summary>
+	/// A global analyzer config marking every generated file generated_code = true, so analyzers and
+	/// `dotnet format` leave praguec's output alone without a header in it. Global config sections
+	/// are exact paths, not globs: one per file.
+	/// </summary>
+	public string GlobalConfigFile { get; set; } = "";
+
+	private void WriteGlobalConfig(List<string> generated) {
+		var lines = new List<string> { "# Written by Prague.Tools: praguec's output is generated code.", "is_global = true" };
+		foreach (var file in generated) {
+			lines.Add("");
+			lines.Add("[" + file.Replace('\\', '/') + "]");
+			lines.Add("generated_code = true");
+		}
+		var path = Path.GetFullPath(GlobalConfigFile);
+		var text = string.Join("\n", lines) + "\n";
+		if (!File.Exists(path) || File.ReadAllText(path) != text)
+			File.WriteAllText(path, text);
+	}
+
 	private static readonly StringComparer PathComparer = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
 	public override bool Execute() {
@@ -94,6 +114,8 @@ public sealed class PragueGenerate : Task {
 
 		Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(StampFile))!);
 		File.WriteAllLines(StampFile, generated);
+		if (GlobalConfigFile.Length > 0)
+			WriteGlobalConfig(generated);
 
 		var items = new ITaskItem[generated.Count];
 		for (var i = 0; i < items.Length; i++)

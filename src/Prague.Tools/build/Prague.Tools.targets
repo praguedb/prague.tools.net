@@ -57,6 +57,7 @@
       <PragueOutputDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PragueOutputDir)'))</PragueOutputDir>
       <_PragueStampFile>$(IntermediateOutputPath)prague.files.txt</_PragueStampFile>
       <_PragueInputsFile>$(IntermediateOutputPath)prague.inputs.txt</_PragueInputsFile>
+      <_PragueGlobalConfig>$(IntermediateOutputPath)prague.globalconfig</_PragueGlobalConfig>
       <_PragueDesignTime>false</_PragueDesignTime>
       <_PragueDesignTime Condition="'$(DesignTimeBuild)' == 'true' or '$(BuildingProject)' == 'false'">true</_PragueDesignTime>
       <_PragueAllowNetwork>true</_PragueAllowNetwork>
@@ -132,7 +133,8 @@
                     Imports="$(_PragueImports)"
                     Offline="$(_PragueOffline)"
                     DesignTime="$(_PragueDesignTime)"
-                    ModuleCache="$(_PragueModCache)">
+                    ModuleCache="$(_PragueModCache)"
+                    GlobalConfigFile="$(_PragueGlobalConfig)">
       <Output TaskParameter="Deleted" ItemName="_PragueDeletedFile" />
     </PragueGenerate>
   </Target>
@@ -149,7 +151,8 @@
            MSBuild evaluated before it was deleted. -->
       <Compile Remove="@(_PragueDeletedFile)" MatchOnMetadata="FullPath" />
       <Compile Include="@(_PragueGeneratedFile)" />
-      <FileWrites Include="@(_PragueGeneratedFile);$(_PragueStampFile);$(_PragueInputsFile)" />
+      <GlobalAnalyzerConfigFiles Include="$(_PragueGlobalConfig)" Condition="Exists('$(_PragueGlobalConfig)')" />
+      <FileWrites Include="@(_PragueGeneratedFile);$(_PragueStampFile);$(_PragueInputsFile);$(_PragueGlobalConfig)" />
     </ItemGroup>
   </Target>
 </Project>
