@@ -37,6 +37,23 @@ internal static class Praguec {
 		return environment;
 	}
 
+	/// <summary>
+	/// After praguec failed without an MSVS-shaped error: its own lines (a fetch failure with what
+	/// git said, a bad prague.mod) become the errors, one per line, so they show at any verbosity.
+	/// </summary>
+	public static void LogFailure(TaskLoggingHelper log, string code, string file, int exitCode, IEnumerable<string> lines) {
+		var any = false;
+		foreach (var line in lines) {
+			var text = line.Trim();
+			if (text.Length == 0 || text.StartsWith("praguec: updated ", System.StringComparison.Ordinal))
+				continue;
+			log.LogError(null, code, null, file.Length == 0 ? null : file, 0, 0, 0, 0, text);
+			any = true;
+		}
+		if (!any)
+			log.LogError(null, code, null, file.Length == 0 ? null : file, 0, 0, 0, 0, "praguec exited with code " + exitCode + ".");
+	}
+
 	/// <summary>Logs praguec's output: MSVS-shaped diagnostics as errors and warnings, its lock updates loudly, the rest as messages.</summary>
 	public static void LogOutput(TaskLoggingHelper log, IEnumerable<string> lines) {
 		foreach (var line in lines) {

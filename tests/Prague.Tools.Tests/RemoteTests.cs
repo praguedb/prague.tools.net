@@ -496,4 +496,19 @@ public sealed class PragueModTests {
 		Assert.Contains("Skipping target \"_PragueGenerate\"", unchanged.Text);
 		Assert.DoesNotContain("Skipping target \"_PragueGenerate\"", edited.Text);
 	}
+
+	[Fact]
+	public void AFailedFetchSaysWhichModuleAndWhatGitSaid() {
+		var repo = Publisher(_package, Colors, out _);
+		var consumer = ModConsumer(repo, "v1.0.0 generate=used");
+		// No rewrite: the module's host does not resolve, as with a missing credential in CI.
+		consumer.Environment.Clear();
+
+		var result = consumer.Build("-v:m");
+
+		Assert.NotEqual(0, result.ExitCode);
+		Assert.Contains("error PRAGUETOOLS020: praguec: " + Module, result.Text);
+		Assert.Contains("Could not resolve host", result.Text);
+		Assert.DoesNotContain("praguec exited with code", result.Text);
+	}
 }

@@ -21,8 +21,8 @@ public sealed class PragueModUpdate : Task {
 		if (result is null)
 			return false;
 		Prague.Tools.Praguec.LogOutput(Log, result.Value.Output);
-		if (result.Value.ExitCode != 0)
-			Log.LogError(null, "PRAGUETOOLS024", null, ModFile, 0, 0, 0, 0, "praguec mod download -update exited with code " + result.Value.ExitCode + ".");
+		if (result.Value.ExitCode != 0 && !Log.HasLoggedErrors)
+			Prague.Tools.Praguec.LogFailure(Log, "PRAGUETOOLS024", ModFile, result.Value.ExitCode, result.Value.Output);
 		return !Log.HasLoggedErrors;
 	}
 }

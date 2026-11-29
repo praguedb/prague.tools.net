@@ -147,7 +147,7 @@ public sealed class PragueGenerate : Task {
 		if (result.Value.ExitCode == 0)
 			return true;
 		if (!Log.HasLoggedErrors)
-			Log.LogError(null, "PRAGUETOOLS020", null, null, 0, 0, 0, 0, "praguec exited with code " + result.Value.ExitCode + ".");
+			Prague.Tools.Praguec.LogFailure(Log, "PRAGUETOOLS020", "", result.Value.ExitCode, result.Value.Output);
 		return false;
 	}
 
