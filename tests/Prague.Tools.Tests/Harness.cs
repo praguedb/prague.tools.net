@@ -78,9 +78,9 @@ internal sealed class Consumer {
 
 	private readonly PackageFixture _package;
 
-	public Consumer(PackageFixture package, string items, string targetFrameworks = "net10.0", string properties = "") {
+	public Consumer(PackageFixture package, string items, string targetFrameworks = "net10.0", string properties = "", string? parent = null) {
 		_package = package;
-		Directory = System.IO.Directory.CreateDirectory(Path.Combine(package.Root, "c-" + Guid.NewGuid().ToString("N").Substring(0, 8))).FullName;
+		Directory = System.IO.Directory.CreateDirectory(Path.Combine(parent ?? package.Root, "c-" + Guid.NewGuid().ToString("N").Substring(0, 8))).FullName;
 		Cache = Path.Combine(Directory, ".cache");
 		Write("nuget.config", $"""
 			<configuration>

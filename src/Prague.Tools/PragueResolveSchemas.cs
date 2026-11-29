@@ -40,7 +40,10 @@ public sealed class PragueResolveSchemas : Task {
 	[Output]
 	public string ModFile { get; set; } = "";
 
-	/// <summary>The schemas under prague.mod's `replace` directories: never locked, so tracked by timestamp.</summary>
+	/// <summary>
+	/// The schemas a project's files can import without a lock change: every .prague in the
+	/// repository (prague.mod's directory, read from the working tree) and under its `replace` directories.
+	/// </summary>
 	[Output]
 	public ITaskItem[] ModInputs { get; set; } = Array.Empty<ITaskItem>();
 
@@ -61,7 +64,7 @@ public sealed class PragueResolveSchemas : Task {
 		var resolved = new List<ITaskItem>();
 		ModFile = FindModFile();
 		if (ModFile.Length > 0)
-			ModInputs = ReplacedSchemas(ModFile);
+			ModInputs = ModSchemas(ModFile);
 		try {
 			var names = new HashSet<string>(StringComparer.Ordinal);
 			foreach (var item in Schemas) {
@@ -365,9 +368,11 @@ public sealed class PragueResolveSchemas : Task {
 	}
 
 	// `replace <module> => <dir>`, alone or inside a `replace ( ... )` block; dir is relative to prague.mod.
-	private static ITaskItem[] ReplacedSchemas(string modFile) {
+	private static ITaskItem[] ModSchemas(string modFile) {
 		var directory = Path.GetDirectoryName(modFile)!;
 		var files = new List<ITaskItem>();
+		var seen = new HashSet<string>(StringComparer.Ordinal);
+		AddSchemas(directory, files, seen);
 		var inBlock = false;
 		foreach (var raw in File.ReadAllLines(modFile)) {
 			var comment = raw.IndexOf("//", StringComparison.Ordinal);
@@ -386,12 +391,24 @@ public sealed class PragueResolveSchemas : Task {
 			if (arrow < 0)
 				continue;
 			var target = Path.GetFullPath(Path.Combine(directory, line.Substring(arrow + 2).Trim()));
-			if (!Directory.Exists(target))
-				continue;
-			foreach (var file in Directory.GetFiles(target, "*.prague", SearchOption.AllDirectories))
-				files.Add(new TaskItem(file));
+			if (Directory.Exists(target))
+				AddSchemas(target, files, seen);
 		}
 		return files.ToArray();
+	}
+
+	// Build output, VCS metadata and package folders hold no schemas a build should track.
+	private static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase) { ".git", "bin", "obj", "node_modules" };
+
+	private static void AddSchemas(string directory, List<ITaskItem> files, HashSet<string> seen) {
+		foreach (var file in Directory.GetFiles(directory, "*.prague")) {
+			if (seen.Add(file))
+				files.Add(new TaskItem(file));
+		}
+		foreach (var child in Directory.GetDirectories(directory)) {
+			if (!SkippedDirectories.Contains(Path.GetFileName(child)))
+				AddSchemas(child, files, seen);
+		}
 	}
 
 	private static bool ImportOnly(ITaskItem item) => string.Equals(item.GetMetadata("Generate").Trim(), "false", StringComparison.OrdinalIgnoreCase);
