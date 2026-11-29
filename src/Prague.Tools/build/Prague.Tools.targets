@@ -150,6 +150,8 @@
       <Compile Remove="@(_PragueDeletedFile)" MatchOnMetadata="FullPath" />
       <Compile Include="@(_PragueGeneratedFile)" />
       <FileWrites Include="@(_PragueGeneratedFile);$(_PragueStampFile);$(_PragueInputsFile)" />
+      <!-- The SDK lists only .editorconfig files above the project directory: name ours, in the output directory, explicitly. -->
+      <EditorConfigFiles Include="$(PragueOutputDir).editorconfig" Condition="Exists('$(PragueOutputDir).editorconfig')" />
       <FileWrites Include="$(PragueOutputDir).editorconfig" Condition="Exists('$(PragueOutputDir).editorconfig')" />
     </ItemGroup>
   </Target>
