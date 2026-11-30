@@ -265,12 +265,13 @@ services.AddPragueBoxOfficeCaches(o => o.BootstrapServers = "...");
 services.AddPragueBoxOfficeCaches(cluster: "events");
 ```
 
-The project needs Prague and Prague.Kafka 0.12.1 or later. Before 0.12.1, a
-second `AddKafkaCaches` call for a cluster compiles but is silently not
-consumed. So when praguec writes a client, Prague.Tools checks the version
-NuGet resolved, including a transitive one. A project that does not reference
-Prague.Kafka fails with `PRAGUETOOLS013`, and one below 0.12.1 fails with
-`PRAGUETOOLS014`. Prague 0.12.1 already brings Prague.Kafka 0.12.1.
+The project needs Prague and Prague.Kafka 0.13.0 or later. The consumed types
+carry `[PragueReadOnly]`, which is new in 0.13.0, and before 0.12.1 a second
+`AddKafkaCaches` call for a cluster compiles but is silently not consumed. So
+when praguec writes a client, Prague.Tools checks the version NuGet resolved,
+including a transitive one. A project that does not reference Prague.Kafka
+fails with `PRAGUETOOLS013`, and one below 0.13.0 fails with
+`PRAGUETOOLS014`. Prague 0.13.0 already brings Prague.Kafka 0.13.0.
 
 Each project is its own praguec run. praguec checks the clients of one run
 together: a table is consumed through one member only. It cannot check across

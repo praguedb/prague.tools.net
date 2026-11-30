@@ -3,7 +3,7 @@ namespace Prague.Tools.Tests;
 using System.IO;
 using Xunit;
 
-// A client's registration needs Prague.Kafka 0.12.1 or later; Prague.Tools checks the version NuGet resolved.
+// A client's registration needs Prague.Kafka 0.13.0 or later; Prague.Tools checks the version NuGet resolved.
 [Collection("package")]
 public sealed class ClientTests {
 	private const string Shows = """
@@ -38,8 +38,8 @@ public sealed class ClientTests {
 	}
 
 	[Fact]
-	public void AClientBuildsOnPragueKafka0121() {
-		var consumer = ClientConsumer("0.12.1");
+	public void AClientBuildsOnPragueKafka0130() {
+		var consumer = ClientConsumer("0.13.0");
 
 		consumer.BuildOk();
 
@@ -59,13 +59,13 @@ public sealed class ClientTests {
 	}
 
 	[Fact]
-	public void AClientOnPragueKafkaBelow0121IsAnError() {
-		var consumer = ClientConsumer("0.12.0");
+	public void AClientOnPragueKafkaBelow0130IsAnError() {
+		var consumer = ClientConsumer("0.12.1");
 
 		var result = consumer.Build();
 
 		Assert.NotEqual(0, result.ExitCode);
-		Assert.Contains("error PRAGUETOOLS014: praguec generated client code (BoxOfficeClient.cs) that needs Prague.Kafka 0.12.1 or later, and the project resolves 0.12.0.", result.Text);
+		Assert.Contains("error PRAGUETOOLS014: praguec generated client code (BoxOfficeClient.cs) that needs Prague.Kafka 0.13.0 or later, and the project resolves 0.12.1.", result.Text);
 	}
 
 	[Fact]

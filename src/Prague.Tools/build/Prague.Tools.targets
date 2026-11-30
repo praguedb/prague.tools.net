@@ -161,6 +161,7 @@
 
   <!-- A client's AddPrague<Name>Caches calls AddKafkaCaches once per client. Before Prague.Kafka 0.12.1 a second
        call for a cluster compiles and is silently not consumed, so an older version is an error, not a warning.
+       Since praguec rc.28 the consumed types also carry [PragueReadOnly], which Prague 0.13.0 brings.
        By the version NuGet resolved, transitive ones too. A Prague.Kafka with no package version (a project
        reference) is taken as is. Design-time builds skip it: they run before references are resolved. -->
   <Target Name="_PragueCheckClients" Condition="'$(DesignTimeBuild)' != 'true' and Exists('$(_PragueClientsFile)')">
@@ -177,9 +178,9 @@
     </PropertyGroup>
     <Error Code="PRAGUETOOLS013" File="$(MSBuildProjectFullPath)"
            Condition="'@(_PragueClientFile)' != '' and '@(_PragueKafkaReference)' == ''"
-           Text="praguec generated client code ($(_PragueClientNames)) that registers caches with Prague.Kafka, and the project does not reference it. Add a PackageReference to Prague.Kafka 0.12.1 or later." />
+           Text="praguec generated client code ($(_PragueClientNames)) that registers caches with Prague.Kafka, and the project does not reference it. Add a PackageReference to Prague.Kafka 0.13.0 or later." />
     <Error Code="PRAGUETOOLS014" File="$(MSBuildProjectFullPath)"
-           Condition="'@(_PragueClientFile)' != '' and '$(_PragueKafkaVersion)' != '' and $([MSBuild]::VersionLessThan('$(_PragueKafkaVersion)', '0.12.1'))"
-           Text="praguec generated client code ($(_PragueClientNames)) that needs Prague.Kafka 0.12.1 or later, and the project resolves $(_PragueKafkaVersion). Before 0.12.1 a second AddKafkaCaches call for a cluster is silently not consumed. Reference Prague.Kafka 0.12.1 or later." />
+           Condition="'@(_PragueClientFile)' != '' and '$(_PragueKafkaVersion)' != '' and $([MSBuild]::VersionLessThan('$(_PragueKafkaVersion)', '0.13.0'))"
+           Text="praguec generated client code ($(_PragueClientNames)) that needs Prague.Kafka 0.13.0 or later, and the project resolves $(_PragueKafkaVersion). Before 0.13.0 the generated [PragueReadOnly] does not exist, and before 0.12.1 a second AddKafkaCaches call for a cluster is silently not consumed. Reference Prague.Kafka 0.13.0 or later." />
   </Target>
 </Project>

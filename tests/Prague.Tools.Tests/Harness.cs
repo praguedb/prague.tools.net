@@ -96,6 +96,9 @@ public sealed class PackageFixture : IDisposable {
 
 			[System.AttributeUsage(System.AttributeTargets.Property)]
 			public sealed class DataCacheKeyAttribute : System.Attribute { }
+
+			[System.AttributeUsage(System.AttributeTargets.Class)]
+			public sealed class PragueReadOnlyAttribute : System.Attribute { }
 		}
 		""";
 
