@@ -47,7 +47,7 @@
        CoreCompile for design-time builds, which call it directly, so IntelliSense sees the types on a fresh clone. -->
   <Target Name="PragueCompile"
           BeforeTargets="BeforeCompile;CoreCompile"
-          DependsOnTargets="_PragueResolve;_PragueGenerate;_PragueAddCompile"
+          DependsOnTargets="_PragueResolve;_PragueGenerate;_PragueAddCompile;_PragueCheckClients"
           Condition="'@(PragueSchema)' != '' or Exists('$(IntermediateOutputPath)prague.files.txt')" />
 
   <Target Name="_PragueResolve">
@@ -56,6 +56,7 @@
       <PragueOutputDir Condition="'$(PragueOutputDir)' == ''">$(IntermediateOutputPath)prague/</PragueOutputDir>
       <PragueOutputDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PragueOutputDir)'))</PragueOutputDir>
       <_PragueStampFile>$(IntermediateOutputPath)prague.files.txt</_PragueStampFile>
+      <_PragueClientsFile>$(IntermediateOutputPath)prague.clients.txt</_PragueClientsFile>
       <_PragueInputsFile>$(IntermediateOutputPath)prague.inputs.txt</_PragueInputsFile>
       <_PragueDesignTime>false</_PragueDesignTime>
       <_PragueDesignTime Condition="'$(DesignTimeBuild)' == 'true' or '$(BuildingProject)' == 'false'">true</_PragueDesignTime>
@@ -129,6 +130,7 @@
                     OutputDir="$(PragueOutputDir)"
                     WorkDir="$(IntermediateOutputPath)prague-work/"
                     StampFile="$(_PragueStampFile)"
+                    ClientsFile="$(_PragueClientsFile)"
                     Imports="$(_PragueImports)"
                     Offline="$(_PragueOffline)"
                     DesignTime="$(_PragueDesignTime)"
@@ -150,9 +152,34 @@
       <Compile Remove="@(_PragueDeletedFile)" MatchOnMetadata="FullPath" />
       <Compile Include="@(_PragueGeneratedFile)" />
       <FileWrites Include="@(_PragueGeneratedFile);$(_PragueStampFile);$(_PragueInputsFile)" />
+      <FileWrites Include="$(_PragueClientsFile)" Condition="Exists('$(_PragueClientsFile)')" />
       <!-- The SDK lists only .editorconfig files above the project directory: name ours, in the output directory, explicitly. -->
       <EditorConfigFiles Include="$(PragueOutputDir).editorconfig" Condition="Exists('$(PragueOutputDir).editorconfig')" />
       <FileWrites Include="$(PragueOutputDir).editorconfig" Condition="Exists('$(PragueOutputDir).editorconfig')" />
     </ItemGroup>
+  </Target>
+
+  <!-- A client's AddPrague<Name>Caches calls AddKafkaCaches once per client. Before Prague.Kafka 0.12.1 a second
+       call for a cluster compiles and is silently not consumed, so an older version is an error, not a warning.
+       By the version NuGet resolved, transitive ones too. A Prague.Kafka with no package version (a project
+       reference) is taken as is. Design-time builds skip it: they run before references are resolved. -->
+  <Target Name="_PragueCheckClients" Condition="'$(DesignTimeBuild)' != 'true' and Exists('$(_PragueClientsFile)')">
+    <ReadLinesFromFile File="$(_PragueClientsFile)">
+      <Output TaskParameter="Lines" ItemName="_PragueClientFile" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <_PragueKafkaReference Include="@(ReferencePath)" Condition="'%(Filename)' == 'Prague.Kafka' or '%(ReferencePath.NuGetPackageId)' == 'Prague.Kafka'" />
+      <_PragueKafkaPackage Include="@(_PragueKafkaReference->'%(NuGetPackageVersion)'->Distinct())" Condition="'%(_PragueKafkaReference.NuGetPackageVersion)' != ''" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_PragueKafkaVersion>@(_PragueKafkaPackage)</_PragueKafkaVersion>
+      <_PragueClientNames>@(_PragueClientFile->'%(Filename)%(Extension)', ', ')</_PragueClientNames>
+    </PropertyGroup>
+    <Error Code="PRAGUETOOLS013" File="$(MSBuildProjectFullPath)"
+           Condition="'@(_PragueClientFile)' != '' and '@(_PragueKafkaReference)' == ''"
+           Text="praguec generated client code ($(_PragueClientNames)) that registers caches with Prague.Kafka, and the project does not reference it. Add a PackageReference to Prague.Kafka 0.12.1 or later." />
+    <Error Code="PRAGUETOOLS014" File="$(MSBuildProjectFullPath)"
+           Condition="'@(_PragueClientFile)' != '' and '$(_PragueKafkaVersion)' != '' and $([MSBuild]::VersionLessThan('$(_PragueKafkaVersion)', '0.12.1'))"
+           Text="praguec generated client code ($(_PragueClientNames)) that needs Prague.Kafka 0.12.1 or later, and the project resolves $(_PragueKafkaVersion). Before 0.12.1 a second AddKafkaCaches call for a cluster is silently not consumed. Reference Prague.Kafka 0.12.1 or later." />
   </Target>
 </Project>

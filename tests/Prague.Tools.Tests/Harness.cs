@@ -31,6 +31,74 @@ public sealed class PackageFixture : IDisposable {
 
 	public string Version { get; }
 
+	private readonly HashSet<string> _kafkaStubs = new();
+
+	/// <summary>
+	/// Packs a stand-in Prague.Kafka at <paramref name="version"/> into the feed, once: the types a
+	/// client's generated code names (and Prague.Core's attributes, and IServiceCollection), so a
+	/// consumer compiles against the feed alone. Prague.Tools only reads the resolved version.
+	/// </summary>
+	public void KafkaStub(string version) {
+		lock (_kafkaStubs) {
+			if (!_kafkaStubs.Add(version))
+				return;
+			var project = Directory.CreateDirectory(System.IO.Path.Combine(Root, "kafka-" + version)).FullName;
+			File.WriteAllText(System.IO.Path.Combine(project, "Prague.Kafka.csproj"), """
+				<Project Sdk="Microsoft.NET.Sdk">
+				  <PropertyGroup>
+				    <TargetFramework>netstandard2.0</TargetFramework>
+				    <LangVersion>latest</LangVersion>
+				    <PackageId>Prague.Kafka</PackageId>
+				  </PropertyGroup>
+				</Project>
+				""");
+			File.WriteAllText(System.IO.Path.Combine(project, "Stub.cs"), KafkaStubSource);
+			var pack = Dotnet.Run(project, "pack", "-c", "Release", "-o", Feed, "-p:Version=" + version);
+			Assert.True(pack.ExitCode == 0, "pack Prague.Kafka stub failed:\n" + pack.Text);
+		}
+	}
+
+	private const string KafkaStubSource = """
+		namespace Microsoft.Extensions.DependencyInjection {
+			public interface IServiceCollection { }
+		}
+
+		namespace Prague.Kafka.Options {
+			public sealed class KafkaCachesOptions {
+				public string BootstrapServers { get; set; }
+			}
+		}
+
+		namespace Prague.Kafka {
+			public sealed class CachesBuilder {
+				public void AddCache<TCache, TKey, TValue>() { }
+			}
+
+			public static class KafkaDataCachesDependencyInjection {
+				public const string DefaultConfigsSectionName = "kafkaCaches";
+
+				public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddKafkaCaches(Microsoft.Extensions.DependencyInjection.IServiceCollection services, string cluster, System.Action<Options.KafkaCachesOptions> configure, System.Action<CachesBuilder> caches) => services;
+			}
+		}
+
+		namespace Prague.Core {
+			public enum DataCacheJoinType { ManyToOne }
+
+			[System.AttributeUsage(System.AttributeTargets.Class)]
+			public sealed class DataCacheAttribute : System.Attribute {
+				public string CacheClassName { get; set; }
+			}
+
+			[System.AttributeUsage(System.AttributeTargets.Class)]
+			public sealed class DataCacheTopicAttribute : System.Attribute {
+				public DataCacheTopicAttribute(string topic) { }
+			}
+
+			[System.AttributeUsage(System.AttributeTargets.Property)]
+			public sealed class DataCacheKeyAttribute : System.Attribute { }
+		}
+		""";
+
 	public void Dispose() {
 		try {
 			Files.DeleteDirectory(Root);

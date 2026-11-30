@@ -42,6 +42,12 @@ public sealed class PragueGenerate : Task {
 	/// <summary>PRAGUE_MODCACHE for praguec's module cache; empty leaves praguec's default.</summary>
 	public string ModuleCache { get; set; } = "";
 
+	/// <summary>
+	/// Where to list the generated files that are clients (they register caches with Prague.Kafka),
+	/// one per line; deleted when there are none. Empty: not written.
+	/// </summary>
+	public string ClientsFile { get; set; } = "";
+
 	[Output]
 	public ITaskItem[] Generated { get; private set; } = Array.Empty<ITaskItem>();
 
@@ -50,6 +56,10 @@ public sealed class PragueGenerate : Task {
 	public ITaskItem[] Deleted { get; private set; } = Array.Empty<ITaskItem>();
 
 	private const string ManifestName = "prague-manifest.json";
+
+	// What a client's registration method calls. The manifest does not say which file is a client,
+	// and a type may be named FooClient, so the content decides.
+	private const string ClientMarker = "global::Prague.Kafka.KafkaDataCachesDependencyInjection.AddKafkaCaches(";
 
 	private bool _skipped;
 
@@ -64,6 +74,18 @@ public sealed class PragueGenerate : Task {
 		var path = Path.Combine(outputDir, ".editorconfig");
 		if (!File.Exists(path) || File.ReadAllText(path) != text)
 			File.WriteAllText(path, text);
+	}
+
+	private void WriteClients(List<string> generated) {
+		var clients = new List<string>();
+		foreach (var file in generated) {
+			if (file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && File.ReadAllText(file).Contains(ClientMarker))
+				clients.Add(file);
+		}
+		if (clients.Count > 0)
+			File.WriteAllLines(ClientsFile, clients);
+		else if (File.Exists(ClientsFile))
+			File.Delete(ClientsFile);
 	}
 
 	private static readonly StringComparer PathComparer = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -109,6 +131,8 @@ public sealed class PragueGenerate : Task {
 		File.WriteAllLines(StampFile, generated);
 		if (generated.Count > 0)
 			WriteEditorConfig(outputDir);
+		if (ClientsFile.Length > 0)
+			WriteClients(generated);
 
 		var items = new ITaskItem[generated.Count];
 		for (var i = 0; i < items.Length; i++)
