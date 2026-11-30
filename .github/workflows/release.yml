@@ -10,9 +10,8 @@
 #
 # Order: version -> tests on Linux and Windows -> package packed -> tag pushed ->
 # provenance attested -> package pushed to nuget.org (Trusted Publishing) -> GitHub
-# release. The tag is pushed only after the tests pass and the package exists. macOS
-# runs in CI on every push, not here: hosted macOS runners often sit unassigned for
-# long enough that the job is cancelled, and a release should not wait on that.
+# release. The tag is pushed only after the tests pass and the package exists. No
+# macOS job, here or in CI: see ci.yml.
 #
 # Moving the praguec pin is a commit like any other (`feat(praguec): bundle praguec
 # 0.2.0`); the next release then starts at <new praguec>.0.

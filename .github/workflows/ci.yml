@@ -1,4 +1,6 @@
-# Tests on every push and pull request, on the three host OSes the package serves.
+# Tests on every push and pull request, on Linux and Windows. macOS is not in the matrix:
+# hosted macOS runners often sit unassigned until the job is cancelled, and praguec's own
+# release tests its macOS binaries. The test suite runs on a Mac before each praguec bundle.
 name: ci
 
 on:
@@ -14,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
