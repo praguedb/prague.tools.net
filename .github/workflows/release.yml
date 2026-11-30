@@ -8,10 +8,11 @@
 # with a `-` anywhere is a GitHub and NuGet pre-release. `dry-run` does everything but
 # push the tag and publish, and keeps the package as a workflow artifact.
 #
-# Order: version -> tests on linux, macOS and Windows -> package packed -> tag pushed ->
+# Order: version -> tests on Linux and Windows -> package packed -> tag pushed ->
 # provenance attested -> package pushed to nuget.org (Trusted Publishing) -> GitHub
-# release. The tag is pushed only after the tests pass on all three OSes and the
-# package exists.
+# release. The tag is pushed only after the tests pass and the package exists. macOS
+# runs in CI on every push, not here: hosted macOS runners often sit unassigned for
+# long enough that the job is cancelled, and a release should not wait on that.
 #
 # Moving the praguec pin is a commit like any other (`feat(praguec): bundle praguec
 # 0.2.0`); the next release then starts at <new praguec>.0.
@@ -70,7 +71,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
