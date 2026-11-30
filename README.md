@@ -244,6 +244,41 @@ Use Prague 0.11.1 or later with generated `[DataCache]` types.
 The background is in
 [ADR-0001](docs/adr/0001-praguec-ships-inside-the-nuget-package.md).
 
+## Clients
+
+A `client` declares the caches a service reads
+([praguec's spec](https://github.com/praguedb/praguec/blob/main/docs/spec/protop/clients.md)):
+
+```protop
+client BoxOffice {
+  consume SlimTicket;
+  consume SlimShow;
+}
+```
+
+praguec writes `BoxOfficeClient.cs` with one method, which registers each
+consumed member as a cache with Prague.Kafka:
+
+```csharp
+services.AddPragueBoxOfficeCaches();                                // the "kafkaCaches" section
+services.AddPragueBoxOfficeCaches(o => o.BootstrapServers = "...");
+services.AddPragueBoxOfficeCaches(cluster: "events");
+```
+
+The project needs Prague and Prague.Kafka 0.12.1 or later. Before 0.12.1, a
+second `AddKafkaCaches` call for a cluster compiles but is silently not
+consumed. So when praguec writes a client, Prague.Tools checks the version
+NuGet resolved, including a transitive one. A project that does not reference
+Prague.Kafka fails with `PRAGUETOOLS013`, and one below 0.12.1 fails with
+`PRAGUETOOLS014`. Prague 0.12.1 already brings Prague.Kafka 0.12.1.
+
+Each project is its own praguec run. praguec checks the clients of one run
+together: a table is consumed through one member only. It cannot check across
+projects. Prague catches that case when the host starts, if two caches land on
+one topic of one cluster. A client is generated only from the project's own
+schemas, never from an imported file or a required module.
+[`samples/Clients`](samples/Clients) builds one.
+
 ## Developing
 
 ```sh

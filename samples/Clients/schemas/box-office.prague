@@ -1,0 +1,32 @@
+revision 1;
+
+namespace BoxOffice;
+
+table Show [topic("shows")] {
+  key int64 id = 1;
+  string name = 2;
+  int64 starts_at = 3;
+}
+
+table Ticket [topic("tickets")] {
+  key key = 1 (show_id, seat);
+  int64 show_id = 2 [references(Show)];
+  int32 seat = 3;
+  string holder = 4;
+}
+
+view SlimShow of Show { id; name; }
+
+/// A view keeps every part of a composite key: show_id and seat.
+view SlimTicket of Ticket { key; show_id; seat; }
+
+/// The box office reads tickets and shows. SlimTicket.show_id joins SlimShow.
+client Counter {
+  consume SlimTicket;
+  consume SlimShow;
+}
+
+/// Produce-only: generates no registration.
+client Scheduler {
+  produce Show;
+}
