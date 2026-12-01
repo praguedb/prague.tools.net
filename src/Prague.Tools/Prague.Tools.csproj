@@ -3,8 +3,9 @@
   <!--
     One project, two jobs: it builds the MSBuild task assembly (netstandard2.0, so both
     Visual Studio's .NET Framework MSBuild and `dotnet build` load it), and it packs
-    Prague.Tools: build/ props+targets, the task under tasks/, and one praguec binary per
-    host RID under tools/<rid>/ from scripts/fetch-praguec.sh.
+    Prague.Tools: build/ props+targets, the task under tasks/, the analyzer under
+    analyzers/dotnet/cs/, and one praguec binary per host RID under tools/<rid>/ from
+    scripts/fetch-praguec.sh.
   -->
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
@@ -39,14 +40,23 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Built first, packed under analyzers/: not a reference of the task. -->
+    <ProjectReference Include="../Prague.Tools.Analyzers/Prague.Tools.Analyzers.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
     <None Include="build/**" Pack="true" PackagePath="build/" />
     <None Include="../../README.md" Pack="true" PackagePath="/" />
     <None Include="$(PraguecArtifacts)**/praguec*" Pack="true" PackagePath="tools/" Visible="false" />
   </ItemGroup>
 
   <Target Name="_PragueToolsPackTask" BeforeTargets="_GetPackageFiles" DependsOnTargets="Build">
+    <MSBuild Projects="../Prague.Tools.Analyzers/Prague.Tools.Analyzers.csproj" Targets="GetTargetPath" Properties="Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" ItemName="_PragueToolsAnalyzer" />
+    </MSBuild>
     <ItemGroup>
       <_PackageFiles Include="$(TargetPath)" PackagePath="tasks/netstandard2.0/" BuildAction="None" />
+      <_PackageFiles Include="@(_PragueToolsAnalyzer)" PackagePath="analyzers/dotnet/cs/" BuildAction="None" />
     </ItemGroup>
   </Target>
 

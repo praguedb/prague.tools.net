@@ -280,6 +280,19 @@ one topic of one cluster. A client is generated only from the project's own
 schemas, never from an imported file or a required module.
 [`samples/Clients`](samples/Clients) builds one.
 
+Registering caches by hand is still allowed, and Prague.Tools' analyzer only
+comments on it:
+
+- `PRAGUETOOLS101` (info): a direct `AddKafkaCaches` call. A client can declare
+  those caches instead.
+- `PRAGUETOOLS102` (warning): code registers a cache by hand that a client in
+  the same project also registers. Keep one of the two. If they disagree on
+  cluster or topic, the host fails at startup. A client in a referenced project
+  is compiled code, so the analyzer cannot see what it registers.
+
+Change either severity like any other diagnostic, for example
+`dotnet_diagnostic.PRAGUETOOLS101.severity = warning` in `.editorconfig`.
+
 ## Developing
 
 ```sh

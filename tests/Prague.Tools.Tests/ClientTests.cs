@@ -41,9 +41,51 @@ public sealed class ClientTests {
 	public void AClientBuildsOnPragueKafka0130() {
 		var consumer = ClientConsumer("0.13.0");
 
-		consumer.BuildOk();
+		var result = consumer.BuildOk();
 
 		Assert.True(File.Exists(consumer.Generated("BoxOfficeClient.cs")));
+		// The client's own AddKafkaCaches call is generated code: the analyzer reads it and reports nothing.
+		Assert.DoesNotContain("PRAGUETOOLS10", result.Text);
+	}
+
+	private const string ByHand = """
+		namespace App;
+
+		public static class Registration {
+			public static void Register(Microsoft.Extensions.DependencyInjection.IServiceCollection services) =>
+				Prague.Kafka.KafkaDataCachesDependencyInjection.AddKafkaCaches(services, "kafkaCaches", null, caches => {
+					caches.AddCache<Box.ShowCache, long, Box.Show>();
+				});
+		}
+		""";
+
+	[Fact]
+	public void RegisteringByHandIsASuggestion() {
+		_package.KafkaStub("0.13.0");
+		var consumer = new Consumer(_package, """<PackageReference Include="Prague.Kafka" Version="0.13.0" /><PragueSchema Include="schemas/*.prague" />""");
+		consumer.Write("schemas/shows.prague", Shows);
+		consumer.Write("ShowCache.cs", Cache);
+		consumer.Write("Registration.cs", ByHand);
+		// Info is not printed by a command-line build: raise it to see it. A .globalconfig, because an
+		// .editorconfig's sections match by path, and the temp directory is a symlink on macOS.
+		consumer.Write(".globalconfig", "is_global = true\ndotnet_diagnostic.PRAGUETOOLS101.severity = warning\n");
+
+		var result = consumer.BuildOk();
+
+		Assert.Contains("Registration.cs(5,51): warning PRAGUETOOLS101: AddKafkaCaches registers caches by hand", result.Text);
+		Assert.DoesNotContain("PRAGUETOOLS102", result.Text);
+	}
+
+	[Fact]
+	public void RegisteringAClientsCacheByHandIsAWarning() {
+		var consumer = ClientConsumer("0.13.0");
+		consumer.Write("Registration.cs", ByHand);
+
+		var result = consumer.BuildOk();
+
+		Assert.Contains("Registration.cs(6,11): warning PRAGUETOOLS102: ShowCache is registered here and by the praguec client BoxOfficeClient", result.Text);
+		// Info by default: a command-line build does not print it.
+		Assert.DoesNotContain("PRAGUETOOLS101", result.Text);
 	}
 
 	[Fact]

@@ -70,14 +70,16 @@ public sealed class PackageFixture : IDisposable {
 		}
 
 		namespace Prague.Kafka {
-			public sealed class CachesBuilder {
-				public void AddCache<TCache, TKey, TValue>() { }
+			public class KafkaCacheHandlersBuilder {
+				public KafkaCacheHandlerBuilder<TCache, TKey, TValue> AddCache<TCache, TKey, TValue>() => new();
 			}
+
+			public sealed class KafkaCacheHandlerBuilder<TCache, TKey, TValue> : KafkaCacheHandlersBuilder { }
 
 			public static class KafkaDataCachesDependencyInjection {
 				public const string DefaultConfigsSectionName = "kafkaCaches";
 
-				public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddKafkaCaches(Microsoft.Extensions.DependencyInjection.IServiceCollection services, string cluster, System.Action<Options.KafkaCachesOptions> configure, System.Action<CachesBuilder> caches) => services;
+				public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddKafkaCaches(Microsoft.Extensions.DependencyInjection.IServiceCollection services, string cluster, System.Action<Options.KafkaCachesOptions> configure, System.Action<KafkaCacheHandlersBuilder> caches) => services;
 			}
 		}
 

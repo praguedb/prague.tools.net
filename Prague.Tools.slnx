@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Prague.Tools.Analyzers/Prague.Tools.Analyzers.csproj" />
     <Project Path="src/Prague.Tools/Prague.Tools.csproj" />
   </Folder>
   <Folder Name="/tests/">
