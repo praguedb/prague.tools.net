@@ -52,7 +52,10 @@ public sealed class KafkaCachesAnalyzer : DiagnosticAnalyzer {
 		if (handler is null || registrations.Count == 0)
 			return;
 
-		var clients = new ConcurrentDictionary<ITypeSymbol, string>(SymbolEqualityComparer.Default);
+		// Generated AddCache calls by the outermost type they are in, and the generated types that call
+		// AddKafkaCaches: a client is one of those, and may call AddCache from a nested type.
+		var generated = new ConcurrentBag<(ITypeSymbol Cache, INamedTypeSymbol Type)>();
+		var clientTypes = new ConcurrentDictionary<INamedTypeSymbol, byte>(SymbolEqualityComparer.Default);
 		var byHand = new ConcurrentBag<(ITypeSymbol Cache, Location Location)>();
 
 		context.RegisterOperationAction(operation => {
@@ -61,6 +64,8 @@ public sealed class KafkaCachesAnalyzer : DiagnosticAnalyzer {
 			if (method.Name == "AddKafkaCaches" && IsOneOf(method.ContainingType, registrations)) {
 				if (!operation.IsGeneratedCode)
 					operation.ReportDiagnostic(Diagnostic.Create(HandWritten, NameLocation(invocation)));
+				else if (Outermost(operation.ContainingSymbol) is { } type)
+					clientTypes.TryAdd(type, 0);
 				return;
 			}
 			if (method.ReturnType is not INamedTypeSymbol { IsGenericType: true } returned
@@ -69,12 +74,17 @@ public sealed class KafkaCachesAnalyzer : DiagnosticAnalyzer {
 			var cache = returned.TypeArguments[0];
 			if (!operation.IsGeneratedCode)
 				byHand.Add((cache, NameLocation(invocation)));
-			else if (InsideAddKafkaCaches(invocation, registrations) && operation.ContainingSymbol.ContainingType is { } client)
-				clients.TryAdd(cache, client.Name);
-			// Else generated, outside a client: Prague's own AddXCache extensions, which call AddCache.
+			else if (Outermost(operation.ContainingSymbol) is { } type)
+				generated.Add((cache, type));
 		}, OperationKind.Invocation);
 
 		context.RegisterCompilationEndAction(end => {
+			// Generated AddCache calls outside a client are Prague's own AddXCache extensions.
+			var clients = new Dictionary<ITypeSymbol, string>(SymbolEqualityComparer.Default);
+			foreach (var (cache, type) in generated) {
+				if (clientTypes.ContainsKey(type) && !clients.ContainsKey(cache))
+					clients.Add(cache, type.Name);
+			}
 			foreach (var (cache, location) in byHand) {
 				if (clients.TryGetValue(cache, out var client))
 					end.ReportDiagnostic(Diagnostic.Create(AlsoInClient, location, cache.Name, client));
@@ -90,13 +100,11 @@ public sealed class KafkaCachesAnalyzer : DiagnosticAnalyzer {
 		return false;
 	}
 
-	// A client registers its caches in the lambda it passes to AddKafkaCaches.
-	private static bool InsideAddKafkaCaches(IOperation operation, List<INamedTypeSymbol> registrations) {
-		for (var parent = operation.Parent; parent is not null; parent = parent.Parent) {
-			if (parent is IInvocationOperation { TargetMethod: { Name: "AddKafkaCaches" } target } && IsOneOf(target.ContainingType, registrations))
-				return true;
-		}
-		return false;
+	private static INamedTypeSymbol? Outermost(ISymbol symbol) {
+		var type = symbol as INamedTypeSymbol ?? symbol.ContainingType;
+		while (type?.ContainingType is { } outer)
+			type = outer;
+		return type;
 	}
 
 	private static Location NameLocation(IInvocationOperation invocation) =>
